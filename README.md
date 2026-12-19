@@ -15,6 +15,7 @@ SQLite database, so data changes are visible everywhere immediately.
 | Frontend | React 18 + Vite + React Router + Tailwind CSS v4 + Lucide icons + Recharts |
 | Backend | Node.js + Express (REST, cookies, JWT sessions) |
 | Database | SQLite through `better-sqlite3` (modular SQL, easy to port to PostgreSQL) |
+| Hosting | Any Node host; `render.yaml` gives a one-click Render demo |
 | Auth | HTTP-only session cookie, JWT, bcrypt password hashing, role permissions |
 | Files | Private storage adapter boundary (demo returns labelled placeholders) |
 
@@ -117,6 +118,25 @@ client/src/
   pages/agent/    agent workspace
   lib/            api client, auth context and route guards
 ```
+
+## Put the demo online (Render)
+
+The repository includes `render.yaml`, so Render can host the whole app (frontend and API) on one
+URL. Open this link, sign in with GitHub, and approve the plan:
+
+```
+https://render.com/deploy?repo=https://github.com/Larrybobby247/vital-care-health
+```
+
+Notes for the free plan:
+
+- The service sleeps after about 15 minutes without visitors. The next visit takes about a minute
+  to wake up.
+- The disk is temporary, so the demo database is rebuilt from `server/seed.js` on every start. Any
+  data you add disappears on restart.
+- `NODE_ENV=production` hides the demo verification and reset links. Use the demo accounts to sign
+  in instead.
+- This is a demo only. Do not load real customer data.
 
 ## Moving to production
 

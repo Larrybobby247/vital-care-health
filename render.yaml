@@ -1,0 +1,16 @@
+# One-click public demo on Render (https://render.com).
+# Free plan: the service sleeps when idle, and the disk is temporary, so the demo
+# database is rebuilt from the seed data every time the app starts.
+services:
+  - type: web
+    name: vital-care-health
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
