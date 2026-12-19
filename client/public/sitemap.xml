@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://www.vitalcarehealth.example/</loc><priority>1.0</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/about</loc><priority>0.7</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/plans</loc><priority>0.9</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/plans/basic</loc><priority>0.6</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/plans/bronze</loc><priority>0.6</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/plans/silver</loc><priority>0.6</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/plans/gold</loc><priority>0.6</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/plans/platinum</loc><priority>0.6</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/get-a-quote</loc><priority>0.9</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/how-it-works</loc><priority>0.7</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/benefits</loc><priority>0.7</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/resources</loc><priority>0.8</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/faqs</loc><priority>0.7</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/contact</loc><priority>0.6</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/privacy-policy</loc><priority>0.3</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/terms</loc><priority>0.3</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/cookie-policy</loc><priority>0.3</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/accessibility</loc><priority>0.3</priority></url>
+  <url><loc>https://www.vitalcarehealth.example/disclosures</loc><priority>0.3</priority></url>
+</urlset>

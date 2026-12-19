@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /portal/
+Disallow: /admin/
+Disallow: /agent/
+Disallow: /api/
+
+Sitemap: https://www.vitalcarehealth.example/sitemap.xml

@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Local data and secrets
+data/*.db
+data/*.db-shm
+data/*.db-wal
+data/outbox.log
+.env
+.env.local
+
+# Editor and OS files
+.DS_Store
+.vscode/
+.idea/
+*.log
