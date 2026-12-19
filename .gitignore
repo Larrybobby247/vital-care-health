@@ -17,3 +17,6 @@ data/outbox.log
 .vscode/
 .idea/
 *.log
+
+# Freebuff chat files
+files/
