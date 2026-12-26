@@ -33,8 +33,8 @@ export default function AdminOverview() {
 
   return (
     <div>
-      <PageHeader title="Operations overview" sub="Live figures from the demo database. Premium collections are customer payments, not business revenue."
-        actions={<><Badge tone="warn">Demo data</Badge><select aria-label="Date range" value={range} onChange={(e) => setRange(e.target.value)} className="rounded-lg border border-line px-2.5 py-1.5 text-[12px]">
+      <PageHeader title="Operations overview" sub="Live figures from your application database. Premium collections are customer payments, not business revenue."
+        actions={<><select aria-label="Date range" value={range} onChange={(e) => setRange(e.target.value)} className="rounded-lg border border-line px-2.5 py-1.5 text-[12px]">
           <option value="all">All time</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="year">This year</option>
         </select></>} />
 
@@ -43,7 +43,7 @@ export default function AdminOverview() {
         <StatCard icon={ShieldCheck} label="Active policies" value={c.activePolicies} hint={`${data.totals.totalPolicies} policy records`} to="/admin/policies" tone="green" />
         <StatCard icon={ClipboardCheck} label="Pending applications" value={c.pendingApplications} hint={`${c.underwriting} in underwriting`} to="/admin/applications" />
         <StatCard icon={LifeBuoy} label="Open support tickets" value={c.openTickets} hint="Awaiting staff action" to="/admin/support" />
-        <StatCard icon={Wallet} label="Premiums received" value={money2(c.premiumCollected)} hint="Simulated premium payments" tone="green" to="/admin/payments" />
+        <StatCard icon={Wallet} label="Premiums received" value={money2(c.premiumCollected)} hint="Confirmed Stripe payments" tone="green" to="/admin/payments" />
         <StatCard icon={CreditCard} label="Outstanding premiums" value={money2(c.outstanding)} hint="Failed or pending transactions" />
         <StatCard icon={AlertTriangle} label="Failed payments" value={c.failedPayments} hint="Review and retry" to="/admin/payments" />
         <StatCard icon={ClipboardList} label="Pending claims" value={c.pendingClaims} hint={`${c.approvedClaims} approved or paid`} to="/admin/claims" />
@@ -53,7 +53,7 @@ export default function AdminOverview() {
         <Card className="p-5">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-[14px] font-extrabold">Premium collections</h2>
-            <span className="text-[11px] text-muted">Simulated gateway</span>
+            <span className="text-[11px] text-muted">Stripe payments</span>
           </div>
           <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
@@ -143,7 +143,7 @@ export default function AdminOverview() {
 
       <div className="mt-4 flex items-start gap-2 rounded-xl bg-navy-50 p-3.5 text-navy">
         <Info size={15} className="mt-0.5 shrink-0" />
-        <p className="text-[11.5px] leading-relaxed">Premium collections are customer premium payments held for insurance billing. They are not business revenue. Charts use demo data. Retention charts require a defined measurement period and are intentionally not invented here.</p>
+        <p className="text-[11.5px] leading-relaxed">Premium collections are customer premium payments held for insurance billing. They are not business revenue. Charts show figures from your live application database.</p>
       </div>
     </div>
   );

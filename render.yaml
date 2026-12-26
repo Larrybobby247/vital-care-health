@@ -1,6 +1,5 @@
-# One-click public demo on Render (https://render.com).
-# Free plan: the service sleeps when idle, and the disk is temporary, so the demo
-# database is rebuilt from the seed data every time the app starts.
+# Render blueprint for Vital Care Health (https://vitalcareh.com).
+# After the first deploy, add the secret values marked sync:false in the Render dashboard.
 services:
   - type: web
     name: vital-care-health
@@ -12,5 +11,25 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: APP_URL
+        value: https://vitalcareh.com
       - key: JWT_SECRET
         generateValue: true
+      - key: ADMIN_EMAIL
+        value: info@vitalcareh.com
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: COMPANY_EMAIL
+        value: info@vitalcareh.com
+      - key: COMPANY_PHONE
+        value: +1 (640) 279-5573
+      # Resend (transactional email and verification codes)
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        value: Vital Care Health <info@vitalcareh.com>
+      # Stripe (plan subscriptions and premium payments)
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false

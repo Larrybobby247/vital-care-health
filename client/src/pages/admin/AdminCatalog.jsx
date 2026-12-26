@@ -10,7 +10,7 @@ import { useAuth } from '../../lib/auth.jsx';
 const blank = {
   name: '', slug: '', positioning: '', description: '', audience: '',
   coverageMin: 100000, coverageMax: 100000, sampleCoverage: 100000, samplePremium: 50,
-  benefits: '', eligibility: '', illustrative: true, approvedPricing: false, active: true, visible: true
+  benefits: '', eligibility: '', illustrative: false, approvedPricing: true, active: true, visible: true
 };
 
 export function AdminProducts() {
@@ -55,11 +55,11 @@ export function AdminProducts() {
 
   return (
     <div>
-      <PageHeader title="Insurance products" sub="Configure coverage levels, sample prices, visibility and approval state."
+      <PageHeader title="Insurance products" sub="Configure coverage levels, monthly prices and visibility."
         actions={writable && <Button onClick={() => { setEditing('new'); setForm(blank); }}><Plus size={15} /> New product</Button>} />
       {notice && <Alert tone="success" className="mb-3">{notice}</Alert>}
       {error && <Alert tone="danger" className="mb-3">{error}</Alert>}
-      <Alert tone="warn" className="mb-4" title="Illustrative products">These five plans come from a sample guide. Sample premiums must stay marked illustrative until approved carrier pricing is configured. Deactivating a product hides it from the request form and the public site.</Alert>
+      <Alert tone="info" className="mb-4" title="Plan pricing">These five plans are live with their approved coverage amounts and monthly premiums. Deactivating a product hides it from the public site and checkout.</Alert>
       {!data ? <Card className="p-6"><Skeleton rows={8} /></Card> : (
         <div className="grid gap-3 lg:grid-cols-2">
           {data.products.map((p) => (
@@ -69,13 +69,12 @@ export function AdminProducts() {
                 <div className="flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <p className="text-[14px] font-extrabold">{p.name}</p>
-                    {p.illustrative && <Badge tone="warn">Illustrative</Badge>}
-                    {p.approvedPricing && <Badge tone="green">Approved pricing</Badge>}
+                    {p.approvedPricing && <Badge tone="green">Live pricing</Badge>}
                     {!p.active && <Badge tone="gray">Inactive</Badge>}
                     {p.active && !p.visible && <Badge tone="gray">Hidden</Badge>}
                   </div>
                   <p className="text-[11.5px] text-muted">{p.positioning} · /plans/{p.slug}</p>
-                  <p className="text-[12.5px] mt-1.5">Sample {money(p.sampleCoverage)} coverage · {money(p.samplePremium)}/mo</p>
+                  <p className="text-[12.5px] mt-1.5">{money(p.sampleCoverage)} coverage · {money(p.samplePremium)}/mo</p>
                   <p className="text-[11.5px] text-muted mt-1 line-clamp-2">{p.description}</p>
                 </div>
               </div>
@@ -103,14 +102,13 @@ export function AdminProducts() {
           <div className="grid sm:grid-cols-4 gap-3">
             <Field label="Coverage min"><Input type="number" value={form.coverageMin} onChange={(e) => setForm({ ...form, coverageMin: e.target.value })} /></Field>
             <Field label="Coverage max"><Input type="number" value={form.coverageMax} onChange={(e) => setForm({ ...form, coverageMax: e.target.value })} /></Field>
-            <Field label="Sample coverage"><Input type="number" value={form.sampleCoverage} onChange={(e) => setForm({ ...form, sampleCoverage: e.target.value })} /></Field>
-            <Field label="Sample premium"><Input type="number" value={form.samplePremium} onChange={(e) => setForm({ ...form, samplePremium: e.target.value })} /></Field>
+            <Field label="Coverage amount"><Input type="number" value={form.sampleCoverage} onChange={(e) => setForm({ ...form, sampleCoverage: e.target.value })} /></Field>
+            <Field label="Monthly premium"><Input type="number" value={form.samplePremium} onChange={(e) => setForm({ ...form, samplePremium: e.target.value })} /></Field>
           </div>
           <Field label="Benefits" hint="One per line. Shown on plan pages."><Textarea value={form.benefits} onChange={(e) => setForm({ ...form, benefits: e.target.value })} /></Field>
           <Field label="Eligibility points" hint="One per line."><Textarea value={form.eligibility} onChange={(e) => setForm({ ...form, eligibility: e.target.value })} /></Field>
           <div className="grid sm:grid-cols-2 gap-2.5 rounded-xl border border-line p-3.5">
-            <Checkbox label="Mark pricing as illustrative" checked={form.illustrative} onChange={(e) => setForm({ ...form, illustrative: e.target.checked })} />
-            <Checkbox label="Approved carrier pricing configured" checked={form.approvedPricing} onChange={(e) => setForm({ ...form, approvedPricing: e.target.checked })} />
+            <Checkbox label="Pricing is live on the website" checked={form.approvedPricing} onChange={(e) => setForm({ ...form, approvedPricing: e.target.checked })} />
             <Checkbox label="Active (available for requests)" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} />
             <Checkbox label="Visible on public website" checked={form.visible} onChange={(e) => setForm({ ...form, visible: e.target.checked })} />
           </div>
@@ -126,7 +124,7 @@ export function AdminStaff() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ firstName: '', lastName: '', email: '', role: 'customer_support', title: '', password: 'Demo!2345' });
+  const [form, setForm] = useState({ firstName: '', lastName: '', email: '', role: 'customer_support', title: '', password: '' });
   const { user, can } = useAuth();
   const isSuper = user?.role === 'super_admin';
 
@@ -178,7 +176,7 @@ export function AdminStaff() {
       <Modal open={open} onClose={() => setOpen(false)} title="Invite a staff member"
         footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button form="staff-form" type="submit">Create account</Button></>}>
         <form id="staff-form" onSubmit={invite} className="space-y-3.5">
-          <Alert tone="warn">Email delivery is not configured. The invitation is saved to the demo outbox.</Alert>
+          <Alert tone="info">Set a temporary password of at least 10 characters. The staff member receives a sign-in email at this address.</Alert>
           <div className="grid grid-cols-2 gap-3">
             <Field label="First name" required><Input value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} required /></Field>
             <Field label="Last name" required><Input value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} required /></Field>
@@ -188,7 +186,7 @@ export function AdminStaff() {
             <Field label="Role" required><Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>{['administrator', 'insurance_agent', 'claims_officer', 'finance_officer', 'customer_support', 'content_manager', 'super_admin'].map((r) => <option key={r} value={r}>{label(r)}</option>)}</Select></Field>
             <Field label="Job title"><Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></Field>
           </div>
-          <Field label="Temporary password" hint="Share it securely. The staff member should change it at first sign-in."><Input value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
+          <Field label="Temporary password" required hint="At least 10 characters. Share it securely. The staff member should change it at first sign-in."><Input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required minLength={10} /></Field>
         </form>
       </Modal>
     </div>

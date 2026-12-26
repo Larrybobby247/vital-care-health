@@ -197,7 +197,7 @@ export default function DashLayout({ variant = 'portal' }) {
                 {variant === 'admin' ? 'Administration' : variant === 'agent' ? 'Agent workspace' : 'Customer portal'}
               </Badge>
               <span className="hidden md:inline">·</span>
-              <span className="hidden md:inline">Demo environment — data is fictional</span>
+              <span className="hidden md:inline">vitalcareh.com</span>
             </div>
             <div className="ml-auto flex items-center gap-1.5">
               <Link to={variant === 'portal' ? '/portal/support' : '/admin/support'} className="hidden sm:inline-flex items-center gap-1.5 text-[12.5px] font-medium text-muted hover:text-navy px-2.5 py-2 rounded-lg hover:bg-soft">

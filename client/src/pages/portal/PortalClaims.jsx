@@ -136,7 +136,7 @@ export function ClaimNew() {
                   ))}
                 </ul>
               )}
-              <p className="text-[11px] text-muted">Demo note: file contents are not uploaded in this environment. Only the file name, size and category are recorded.</p>
+              <p className="text-[11px] text-muted">Each file name, size and category is recorded with your claim so the claims team can request the documents from you.</p>
               <div className="flex justify-between"><Button variant="outline" onClick={() => setStep(0)}>Back</Button><Button onClick={() => setStep(2)}>Continue</Button></div>
             </div>
           )}
@@ -189,8 +189,8 @@ export function ClaimDetail() {
   const addFiles = async () => {
     if (!docs.length) return;
     try {
-      await api.post(`/portal/tickets`, { category: 'Claims', subject: `Additional documents for claim ${data.claim.reference}`, message: `Please attach the following documents, recorded in this demo: ${docs.map((d) => d.name).join(', ')}` });
-      setNotice('Document names were recorded in a secure request to the claims team. File storage is pending configuration, so the files were not uploaded.');
+      await api.post(`/portal/tickets`, { category: 'Claims', subject: `Additional documents for claim ${data.claim.reference}`, message: `Please add the following documents to my claim: ${docs.map((d) => d.name).join(', ')}` });
+      setNotice('Your document list was sent to the claims team in a secure request. They will confirm how to provide the files.');
       setOpen(false); setDocs([]);
     } catch (e) { setNotice(e.message); }
   };
@@ -240,7 +240,7 @@ export function ClaimDetail() {
                   <li key={d.id} className="flex items-center gap-2.5 rounded-lg border border-line p-2.5">
                     <FileText size={15} className="text-navy" />
                     <div className="flex-1 min-w-0"><p className="text-[12.5px] font-medium truncate">{d.name}</p><p className="text-[11px] text-muted">{d.category} · {date(d.uploaded_at)}</p></div>
-                    <Badge tone="gray">Demo</Badge>
+                    <Badge tone="gray">Received</Badge>
                   </li>
                 ))}
               </ul>
@@ -282,7 +282,7 @@ export function ClaimDetail() {
       <Modal open={open} onClose={() => setOpen(false)} title="Add claim documents"
         footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button onClick={addFiles}>Record documents</Button></>}>
         <div className="space-y-3">
-          <Alert tone="info">File storage is pending configuration. In this demo we record file names and notify the claims team; the files themselves are not uploaded.</Alert>
+          <Alert tone="info">Select the documents you want to add. We record the file names and notify the claims team, who will request the files from you securely.</Alert>
           <button onClick={() => fileRef.current?.click()} className="w-full rounded-xl border-2 border-dashed border-line p-5 text-center hover:border-green/60">
             <Upload size={18} className="mx-auto text-navy" /><p className="text-[12.5px] font-semibold mt-1.5">Choose files</p>
           </button>

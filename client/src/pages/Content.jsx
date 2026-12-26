@@ -74,20 +74,16 @@ export function About() {
         </div>
         <div className="space-y-4">
           <Card className="p-5">
-            <h3 className="font-bold text-[15px] flex items-center gap-2"><Users size={17} className="text-green" /> Company leadership</h3>
-            <p className="text-[13px] text-muted mt-2 leading-relaxed">{page.leadership_note}</p>
-          </Card>
-          <Card className="p-5">
-            <h3 className="font-bold text-[15px] flex items-center gap-2"><BadgeCheck size={17} className="text-green" /> Licensing and carrier disclosures</h3>
-            <p className="text-[13px] text-muted mt-2 leading-relaxed">{page.licensing_note}</p>
+            <h3 className="font-bold text-[15px] flex items-center gap-2"><BadgeCheck size={17} className="text-green" /> Our commitment</h3>
+            <p className="text-[13px] text-muted mt-2 leading-relaxed">{page.commitment}</p>
             <Link to="/disclosures" className="text-[12.5px] font-semibold text-green-dark mt-2 inline-block">Read the full disclosures →</Link>
           </Card>
           <Card className="p-5">
             <h3 className="font-bold text-[15px] flex items-center gap-2"><Mail size={17} className="text-green" /> Contact information</h3>
             <ul className="mt-2.5 space-y-1.5 text-[13px] text-muted">
-              <li>Email: hello@vitalcare.example (placeholder)</li>
-              <li>Phone: (555) 010-0140 (placeholder)</li>
-              <li>New York, NY — full address to be confirmed</li>
+              <li>Email: <a href="mailto:info@vitalcareh.com" className="text-green-dark font-semibold">info@vitalcareh.com</a></li>
+              <li>Phone: <a href="tel:+16402795573" className="text-green-dark font-semibold">+1 (640) 279-5573</a></li>
+              <li>New York, NY, United States</li>
               <li>Mon–Fri, 9:00 AM–6:00 PM ET</li>
             </ul>
           </Card>
@@ -99,15 +95,13 @@ export function About() {
 }
 
 const JOURNEY = [
-  ['Explore insurance products', 'Compare the sample coverage levels and learn what each one is designed for.', 'Browse the plan pages and our benefits guide.'],
-  ['Select a coverage preference', 'Choose the level that fits your situation. It is a preference, not a commitment.', 'Nothing is binding at this step.'],
-  ['Submit an enquiry or application', 'Send us your details through the request form, or apply once an approved product is live.', 'You receive a reference number by email.'],
-  ['Provide the required information', 'Answer the insurer’s questions about health, lifestyle and occupation.', 'Keep it accurate — it affects the decision.'],
-  ['Complete underwriting', 'The insurer reviews your information and may ask for more details.', 'This is the insurer’s process, not ours.'],
-  ['Receive an insurance decision', 'The insurer approves, declines, or offers different terms. We explain the decision.', 'Applying is not a guarantee of approval.'],
-  ['Accept the approved policy', 'Review the approved terms and price. Accept only if they suit you.', 'Coverage starts only when the insurer confirms it.'],
-  ['Access your policy online', 'Use the customer portal to see policy details, documents and status.', 'Everything is in one secure place.'],
-  ['Manage premiums and policy details', 'Pay premiums, control automatic payments, request changes and track claims.', 'Changes go to the insurer for approval.']
+  ['Compare plans', 'Compare coverage amounts and monthly premiums for each plan.', 'Browse the plan pages or the plan comparison.'],
+  ['Choose your plan', 'Select the plan that fits your family’s needs.', 'Monthly premiums are shown for every plan.'],
+  ['Create your account', 'Enter your details and verify your email with a 6-digit code.', 'The code arrives in your inbox from info@vitalcareh.com.'],
+  ['Pay your first premium', 'Pay securely on Stripe Checkout.', 'Your plan activates as soon as payment is confirmed.'],
+  ['Access your dashboard', 'Use the customer portal to see policy details, documents and status.', 'Everything is in one secure place.'],
+  ['Add your beneficiaries', 'Name who receives your benefit and how it is shared.', 'Allocations must total 100%.'],
+  ['Manage premiums and policy details', 'Pay monthly premiums, request changes and track claims.', 'Changes go to the insurer for approval.']
 ];
 
 export function HowItWorks() {
@@ -193,7 +187,7 @@ export function Benefits() {
             <p className="text-white/75 text-[14.5px] mt-3 leading-relaxed">
               Life insurance pays a benefit only when a claim is valid under the policy. The insurer decides whether a claim is payable and how much. Nothing on this page changes a policy’s terms.
             </p>
-            <p className="text-white/60 text-[12.5px] mt-3">Read the sample coverage levels to see how the concepts connect to plan options.</p>
+            <p className="text-white/60 text-[12.5px] mt-3">Read about our plans to see how the concepts connect to your coverage options.</p>
           </div>
           <div className="flex flex-wrap gap-3 lg:justify-end">
             <LinkButton to="/plans" size="lg">Explore plans</LinkButton>
@@ -313,11 +307,10 @@ export function Contact() {
         <aside className="space-y-4">
           <Card className="p-5">
             <h2 className="font-bold text-[15px]">Contact details</h2>
-            <p className="text-[11px] text-amber-700 bg-amber-50 rounded-md px-2 py-1 mt-2 inline-block">Placeholders — to be confirmed by the company</p>
             <ul className="mt-3 space-y-3 text-[13px] text-muted">
-              <li className="flex gap-2.5"><Mail size={16} className="text-navy mt-0.5" /> hello@vitalcare.example</li>
-              <li className="flex gap-2.5"><Phone size={16} className="text-navy mt-0.5" /> (555) 010-0140</li>
-              <li className="flex gap-2.5"><MapPin size={16} className="text-navy mt-0.5" /> New York, NY — full address to be confirmed</li>
+              <li className="flex gap-2.5"><Mail size={16} className="text-navy mt-0.5" /> <a href="mailto:info@vitalcareh.com" className="hover:underline">info@vitalcareh.com</a></li>
+              <li className="flex gap-2.5"><Phone size={16} className="text-navy mt-0.5" /> <a href="tel:+16402795573" className="hover:underline">+1 (640) 279-5573</a></li>
+              <li className="flex gap-2.5"><MapPin size={16} className="text-navy mt-0.5" /> New York, NY, United States</li>
               <li className="flex gap-2.5"><Clock size={16} className="text-navy mt-0.5" /> Monday to Friday, 9:00 AM to 6:00 PM ET</li>
             </ul>
           </Card>
@@ -326,7 +319,7 @@ export function Contact() {
             <p className="text-[12.5px] text-muted mt-1.5">Sign in and open the support centre for a secure conversation about your policy.</p>
             <LinkButton to="/login" variant="outline" size="sm" className="mt-3 w-full">Customer login</LinkButton>
           </Card>
-          <Alert tone="warn" title="Do not send sensitive documents by email">Use the portal to upload documents securely. Document storage is private in production.</Alert>
+          <Alert tone="info" title="Do not send sensitive documents by email">Use the portal to share claim and policy information with our team securely.</Alert>
         </aside>
       </section>
     </div>

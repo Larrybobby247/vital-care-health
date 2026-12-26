@@ -63,8 +63,8 @@ export function PortalDocuments() {
           ))}
         </div>
       )}
-      <Alert tone="info" className="mt-4" title="Private storage">
-        Documents are stored privately in production and served through authorised links only. This demo downloads a clearly labelled placeholder file, because no storage credentials are configured.
+      <Alert tone="info" className="mt-4" title="Private documents">
+        Your documents are private to your account and can be downloaded only while you are signed in.
       </Alert>
 
       <Modal open={open} onClose={() => setOpen(false)} title="Record an uploaded document"
@@ -149,7 +149,7 @@ export function PortalNotifications() {
           <div className="mt-3 space-y-3">
             <Checkbox label="Email notifications" checked={data.preferences.email} onChange={(e) => setPref('email', e.target.checked)} />
             <Checkbox label="SMS notifications" checked={data.preferences.sms} onChange={(e) => setPref('sms', e.target.checked)} />
-            <p className="text-[11px] text-muted">SMS delivery is pending configuration ({data.smsStatus?.replace('_', ' ')}). We never send medical, identity or full financial details in SMS or email.</p>
+            <p className="text-[11px] text-muted">We never send medical, identity or full financial details in SMS or email.</p>
           </div>
           <div className="mt-4 border-t border-line pt-3">
             <p className="text-[12px] font-semibold">In-app notifications</p>

@@ -92,7 +92,7 @@ export function AdminApplications() {
                 <option value="">No decision recorded</option><option value="approved">Approved by insurer</option><option value="declined">Declined by insurer</option><option value="more_information">More information requested</option><option value="different_terms">Approved with different terms</option>
               </Select>
             </Field>
-            <p className="text-[11px] text-muted">Saving sends a notification to the customer. Decisions recorded here are simulated demo data.</p>
+            <p className="text-[11px] text-muted">Saving sends a notification to the customer and records the decision.</p>
           </div>
         )}
       </Modal>
@@ -288,7 +288,7 @@ export function AdminBeneficiaries() {
 
   const act = async (r, status, apply = false) => {
     try {
-      const res = await api.patch(`/admin/beneficiary-requests/${r.id}`, { status, apply, insurerReference: status === 'approved' ? `INSURER-DEMO-${Date.now().toString().slice(-6)}` : undefined });
+      const res = await api.patch(`/admin/beneficiary-requests/${r.id}`, { status, apply, insurerReference: status === 'approved' ? `INS-${Date.now().toString().slice(-6)}` : undefined });
       setNotice(res.message); load();
     } catch (e) { setError(e.message); }
   };

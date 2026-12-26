@@ -89,7 +89,7 @@ export default function Quote() {
   };
 
   const submit = async () => {
-    if (!form.consent) { setErrors({ consent: 'Confirm you understand this is not an offer of insurance.' }); return; }
+    if (!form.consent) { setErrors({ consent: 'Please confirm your details are correct.' }); return; }
     setBusy(true); setServerError('');
     try {
       const data = await api.post('/public/quotes', { ...form, productName: selectedProduct?.name });
@@ -109,7 +109,7 @@ export default function Quote() {
           <p className="text-sm text-muted mt-4 max-w-lg mx-auto leading-relaxed">
             A team member will contact you at {form.email} to confirm your details and explain the next steps. Your request does not start coverage.
           </p>
-          <Alert tone="warn" className="mt-6 text-left" title="Official pricing is not configured">
+          <Alert tone="info" className="mt-6 text-left" title="Plan pricing">
             {result.pricingNote}
           </Alert>
           <div className="mt-6 text-left rounded-xl border border-line p-4">
@@ -124,7 +124,7 @@ export default function Quote() {
             ))}
           </div>
           <div className="mt-7 flex flex-wrap justify-center gap-2.5">
-            <LinkButton to="/register">Create an account</LinkButton>
+            <LinkButton to={selectedProduct ? `/register?plan=${selectedProduct.slug}` : '/register'}>Create an account</LinkButton>
             <LinkButton to="/plans" variant="outline">Back to plans</LinkButton>
           </div>
           <Disclaimer className="mt-6" />
@@ -186,12 +186,12 @@ export default function Quote() {
                 <Field label="Preferred plan level" required error={errors.productId}>
                   <Select value={form.productId} onChange={set('productId')}>
                     <option value="">Choose a level</option>
-                    {products.map((p) => <option key={p.id} value={p.id}>{p.name} — sample {money(p.sampleCoverage)}</option>)}
+                    {products.map((p) => <option key={p.id} value={p.id}>{p.name} — {money(p.sampleCoverage)} coverage</option>)}
                   </Select>
                 </Field>
                 {selectedProduct && (
                   <div className="rounded-xl bg-soft p-3.5 text-[12.5px] text-muted">
-                    <span className="font-semibold text-navy">{selectedProduct.name}:</span> sample coverage {money(selectedProduct.sampleCoverage)} at a sample premium of {money(selectedProduct.samplePremium)} per month. These are illustrative examples, not a quote.
+                    <span className="font-semibold text-navy">{selectedProduct.name}:</span> {money(selectedProduct.sampleCoverage)} coverage at {money(selectedProduct.samplePremium)} per month. You can pay for this plan online after you create your account.
                   </div>
                 )}
                 <div className="grid sm:grid-cols-2 gap-4">
@@ -252,7 +252,7 @@ export default function Quote() {
                 </div>
                 <div className="rounded-xl border border-line p-4 space-y-3">
                   <Checkbox checked={form.consent} onChange={set('consent')}
-                    label="I understand that this request is not an application, an offer of insurance, or a price quote. Vital Care Health will contact me. Coverage and pricing are decided by the issuing insurer after underwriting." />
+                    label="I confirm that the details I entered are correct. I understand that Vital Care Health will contact me about this request, and that final eligibility and policy issue are decided by the issuing insurer after underwriting." />
                   {errors.consent && <p className="text-xs text-danger">{errors.consent}</p>}
                   <p className="text-[11.5px] text-muted">By sending this form you agree to our <Link to="/privacy-policy" className="underline">Privacy Policy</Link> and <Link to="/terms" className="underline">Terms</Link>.</p>
                 </div>

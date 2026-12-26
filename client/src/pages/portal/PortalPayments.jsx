@@ -1,74 +1,60 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  CreditCard, Wallet, Download, Plus, CheckCircle2, AlertTriangle, ShieldCheck, Trash2, Star, RefreshCcw, Landmark
+  CreditCard, Wallet, Download, AlertTriangle, Landmark
 } from 'lucide-react';
 import {
-  Card, PageHeader, Button, LinkButton, StatusBadge, Select, Field, Input, Checkbox, Modal, Alert,
-  Table, Pagination, SearchBox, EmptyState, Skeleton, Badge, Disclaimer, Tabs
+  Card, PageHeader, Button, LinkButton, StatusBadge, Select, Input, Alert,
+  Table, Pagination, SearchBox, EmptyState, Skeleton, Badge, Disclaimer
 } from '../../components/ui.jsx';
 import { api, money, money2, date, label } from '../../lib/api.js';
 
 export function PortalPayments() {
+  const [params, setParams] = useSearchParams();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [open, setOpen] = useState(false);
-  const [result, setResult] = useState(null);
-  const [form, setForm] = useState({ policyId: '', methodId: '', amount: '', authorize: false });
-  const [busy, setBusy] = useState(false);
-  const [formError, setFormError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busyId, setBusyId] = useState(null);
 
-  const load = () => api.get('/portal/payments').then((d) => {
-    setData(d);
-    setForm((f) => ({
-      ...f,
-      policyId: f.policyId || d.due[0]?.policy_id || '',
-      methodId: f.methodId || d.methods.find((m) => m.isDefault)?.id || d.methods[0]?.id || '',
-      amount: f.amount || d.due[0]?.amount || ''
-    }));
-  }).catch((e) => setError(e.message));
-
+  const load = () => api.get('/portal/payments').then(setData).catch((e) => setError(e.message));
   useEffect(() => { load(); }, []);
 
-  const selectedDue = data?.due.find((d) => String(d.policy_id) === String(form.policyId));
+  useEffect(() => {
+    const sessionId = params.get('session_id');
+    if (params.get('canceled') === '1') { setNotice('Payment cancelled. No charge was made.'); setParams({}, { replace: true }); return; }
+    if (params.get('paid') === '1' && sessionId) {
+      api.post('/billing/premium-confirm', { sessionId })
+        .then((r) => { setNotice(r.message); load(); })
+        .catch((e) => setError(e.message))
+        .finally(() => setParams({}, { replace: true }));
+    }
+  }, []);
 
-  const pay = async (e) => {
-    e.preventDefault();
-    if (!form.policyId) return setFormError('Choose a policy.');
-    if (!form.methodId) return setFormError('Choose a payment method.');
-    if (!form.authorize) return setFormError('Confirm the payment authorization.');
-    setBusy(true); setFormError('');
+  const pay = async (due) => {
+    setBusyId(due.policy_id); setError(''); setNotice('');
     try {
-      const res = await api.post('/portal/payments', { policyId: Number(form.policyId), methodId: Number(form.methodId), amount: Number(form.amount) });
-      setResult(res); setOpen(false); load();
-    } catch (err) { setFormError(err.message); } finally { setBusy(false); }
+      const res = await api.post('/billing/premium-checkout', { policyId: due.policy_id });
+      if (res.url) window.location.href = res.url;
+      else setError('Could not start checkout. Please try again.');
+    } catch (e) { setError(e.message); setBusyId(null); }
   };
 
-  if (error) return <Alert tone="danger">{error}</Alert>;
   if (!data) return <Card className="p-6"><Skeleton rows={8} /></Card>;
 
   return (
     <div>
-      <PageHeader title="Payments" sub="Premium payments for your policies. Premiums are separate from any membership fee." actions={<Button onClick={() => setOpen(true)}><CreditCard size={15} /> Make a Payment</Button>} />
+      <PageHeader title="Payments" sub="Your monthly premiums. Payments are processed securely by Stripe." />
 
-      <Alert tone="warn" className="mb-4" title="Simulated payment gateway">
-        {data.providerNotice} Do not enter real card or bank details.
-      </Alert>
-
-      {result && (
-        <Alert tone={result.ok ? 'success' : 'danger'} className="mb-4" title={result.ok ? `Payment recorded · ${result.reference}` : 'Payment failed'}>
-          {result.message} {result.ok && <button className="font-semibold underline ml-1" onClick={() => api.download(`/portal/payments/${result.id || ''}/receipt`, `receipt-${result.reference}.txt`)}>Download receipt</button>}
-          {result.simulated && <span className="block text-[11px] mt-1">This was a simulated test transaction. No money moved.</span>}
-        </Alert>
-      )}
+      {notice && <Alert tone="success" className="mb-4">{notice}</Alert>}
+      {error && <Alert tone="danger" className="mb-4">{error}</Alert>}
 
       <div className="grid gap-4 lg:grid-cols-3 mb-4">
         <Card className="p-5 lg:col-span-2">
           <div className="flex items-center justify-between">
             <h2 className="text-[15px] font-extrabold">Premium schedule</h2>
-            <Link to="/portal/payment-methods" className="text-[12px] font-semibold text-green-dark">Manage methods</Link>
+            <Link to="/portal/payment-history" className="text-[12px] font-semibold text-green-dark">Payment history</Link>
           </div>
-          {data.due.length === 0 ? <p className="text-[13px] text-muted mt-3">No active premium schedule. A schedule appears when a policy is active.</p> : (
+          {data.due.length === 0 ? <p className="text-[13px] text-muted mt-3">No active premium schedule.</p> : (
             <div className="mt-3 space-y-2.5">
               {data.due.map((d) => (
                 <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-line p-3.5">
@@ -78,11 +64,12 @@ export function PortalPayments() {
                     <p className="text-[11.5px] text-muted">Due {date(d.next_payment_date)} · {money2(d.amount)} · {label(d.frequency)}</p>
                   </div>
                   <Badge tone={d.autopay ? 'green' : 'gray'}>{d.autopay ? 'Auto-pay on' : 'Auto-pay off'}</Badge>
-                  <Button size="sm" variant="outline" onClick={() => { setForm((f) => ({ ...f, policyId: d.policy_id, amount: d.amount })); setOpen(true); }}>Pay</Button>
+                  <Button size="sm" variant="outline" loading={busyId === d.policy_id} onClick={() => pay(d)}><CreditCard size={14} /> Pay {money2(d.amount)}</Button>
                 </div>
               ))}
             </div>
           )}
+          <p className="text-[11.5px] text-muted mt-3">You will be taken to Stripe's secure checkout page to pay. Your receipt appears here as soon as Stripe confirms the payment.</p>
         </Card>
         <div className="space-y-4">
           <Card className="p-5">
@@ -91,7 +78,6 @@ export function PortalPayments() {
               <div className="flex justify-between"><dt className="text-muted">Outstanding</dt><dd className={`font-bold ${data.outstanding ? 'text-warn' : 'text-green-dark'}`}>{money2(data.outstanding)}</dd></div>
               <div className="flex justify-between"><dt className="text-muted">Last payment</dt><dd className="font-semibold">{data.lastPayment ? `${money2(data.lastPayment.amount)}` : '—'}</dd></div>
               <div className="flex justify-between"><dt className="text-muted">Last paid on</dt><dd className="font-semibold">{data.lastPayment ? date(data.lastPayment.date) : '—'}</dd></div>
-              <div className="flex justify-between"><dt className="text-muted">Saved methods</dt><dd className="font-semibold">{data.methods.length}</dd></div>
             </dl>
           </Card>
           <Card className="p-5">
@@ -106,54 +92,23 @@ export function PortalPayments() {
       </div>
 
       <Card className="p-5">
-        <h2 className="text-[15px] font-extrabold mb-3">Saved payment methods</h2>
-        {data.methods.length === 0 ? <EmptyState icon={CreditCard} title="No payment methods" action={<LinkButton to="/portal/payment-methods" size="sm">Add a method</LinkButton>} /> : (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+        <h2 className="text-[15px] font-extrabold mb-1">Payment methods</h2>
+        <p className="text-[12.5px] text-muted">Your card details are entered on Stripe Checkout each time you pay. Full card numbers are never stored on Vital Care Health servers.</p>
+        {data.methods.length > 0 && (
+          <div className="mt-3 grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {data.methods.map((m) => (
               <div key={m.id} className="rounded-xl border border-line p-3.5 flex items-center gap-3">
                 <span className="size-8 rounded-lg bg-navy-50 text-navy grid place-items-center">{m.methodType === 'ach' ? <Landmark size={15} /> : <CreditCard size={15} />}</span>
-                <div className="min-w-0 flex-1"><p className="text-[12.5px] font-semibold">{m.brand} •••• {m.last4}</p><p className="text-[11px] text-muted">{m.methodType === 'ach' ? 'Bank account (ACH)' : 'Card'} · exp {m.expMonth}/{m.expYear}</p></div>
+                <div className="min-w-0 flex-1"><p className="text-[12.5px] font-semibold">{m.brand} •••• {m.last4}</p><p className="text-[11px] text-muted">{m.methodType === 'ach' ? 'Bank account (ACH)' : 'Card'}{m.expMonth ? ` · exp ${m.expMonth}/${m.expYear}` : ''}</p></div>
                 {m.isDefault && <Badge tone="green">Default</Badge>}
               </div>
             ))}
           </div>
         )}
-        <p className="text-[11px] text-muted mt-3">Only a token, brand and last four digits are stored. Raw card numbers and CVVs are never collected.</p>
+        <Link to="/portal/payment-methods" className="mt-3 inline-block text-[12px] font-semibold text-green-dark">Manage automatic payments</Link>
       </Card>
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Make a premium payment"
-        footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button form="pay-form" type="submit" loading={busy}>Confirm Payment</Button></>}>
-        <form id="pay-form" onSubmit={pay} className="space-y-3.5">
-          <Alert tone="info" title="Demo gateway">This environment uses a simulated gateway. No card is charged. Use a saved method ending 0002 to test a failed payment.</Alert>
-          <Field label="Policy" required>
-            <Select value={form.policyId} onChange={(e) => { const d = data.due.find((x) => String(x.policy_id) === e.target.value); setForm({ ...form, policyId: e.target.value, amount: d?.amount || form.amount }); }}>
-              {data.due.length === 0 && <option value="">No policy with an active schedule</option>}
-              {data.due.map((d) => <option key={d.id} value={d.policy_id}>{d.plan} · {d.policy_number}</option>)}
-            </Select>
-          </Field>
-          <Field label="Amount (USD)" required hint={selectedDue ? `Scheduled amount: ${money2(selectedDue.amount)}` : undefined}>
-            <Input type="number" min="1" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required />
-          </Field>
-          <Field label="Payment method" required>
-            <Select value={form.methodId} onChange={(e) => setForm({ ...form, methodId: e.target.value })}>
-              <option value="">Choose a method</option>
-              {data.methods.map((m) => <option key={m.id} value={m.id}>{m.brand} •••• {m.last4} ({m.methodType === 'ach' ? 'ACH' : 'Card'}){m.isDefault ? ' — default' : ''}</option>)}
-            </Select>
-          </Field>
-          {selectedDue && (
-            <div className="rounded-xl bg-soft p-3 text-[12px]">
-              <div className="flex justify-between"><span className="text-muted">Due date</span><span className="font-semibold">{date(selectedDue.next_payment_date)}</span></div>
-              <div className="flex justify-between mt-1"><span className="text-muted">Policy</span><span className="font-semibold">{selectedDue.policy_number}</span></div>
-              <div className="flex justify-between mt-1"><span className="text-muted">Method</span><span className="font-semibold">{data.methods.find((m) => String(m.id) === String(form.methodId))?.brand || '—'}</span></div>
-            </div>
-          )}
-          <Checkbox checked={form.authorize} onChange={(e) => setForm({ ...form, authorize: e.target.checked })}
-            label="I authorize this premium payment. I understand this is a simulated transaction and that no coverage status changes until the payment is verified and the insurer confirms it." />
-          {formError && <Alert tone="danger">{formError}</Alert>}
-        </form>
-      </Modal>
-
-      <p className="mt-4 text-[11px] text-muted">Payments are verified on the server. Policy status is never changed because a front-end screen shows success. Grace-period rules come from the actual insurance contract.</p>
+      <Disclaimer className="mt-4">Payments are verified by Stripe on the server before they appear as paid. Policy status changes only after payment is confirmed.</Disclaimer>
     </div>
   );
 }
@@ -181,11 +136,11 @@ export function PortalPaymentHistory() {
   useEffect(() => { const t = setTimeout(() => load(1), filters.q ? 250 : 0); return () => clearTimeout(t); }, [filters]);
 
   const statement = () => {
-    const lines = ['VITAL CARE HEALTH — PREMIUM PAYMENT STATEMENT (DEMO)', `Generated ${new Date().toISOString()}`, '',
+    const lines = ['VITAL CARE HEALTH — PREMIUM PAYMENT STATEMENT', `Generated ${new Date().toISOString()}`, '',
       ...rows.map((p) => `${date(p.paid_at || p.created_at)} | ${p.reference} | ${p.policy_number || ''} | $${Number(p.amount).toFixed(2)} | ${p.status}`)];
     const blob = new Blob([lines.join('\n')], { type: 'text/plain' });
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = 'payment-statement-demo.txt'; a.click();
+    a.href = URL.createObjectURL(blob); a.download = 'payment-statement.txt'; a.click();
   };
 
   return (
@@ -219,88 +174,52 @@ export function PortalPaymentHistory() {
           </>
         )}
       </Card>
-      <Disclaimer className="mt-4">All transactions shown are simulated demo records. Receipts are labelled as demo documents.</Disclaimer>
     </div>
   );
 }
 
 export function PortalPaymentMethods() {
   const [data, setData] = useState(null);
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ brand: 'Visa', last4: '', methodType: 'card', expMonth: 12, expYear: 2029, makeDefault: false });
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
 
   const load = () => api.get('/portal/payment-methods').then(setData).catch((e) => setError(e.message));
   useEffect(() => { load(); }, []);
 
-  const add = async (e) => {
-    e.preventDefault();
-    if (!/^\d{4}$/.test(form.last4)) { setError('Enter the last four digits only.'); return; }
-    setBusy(true); setError('');
-    try { await api.post('/portal/payment-methods', form); setOpen(false); setForm({ ...form, last4: '' }); setNotice('Payment method saved as a token. Raw details are not stored.'); load(); }
-    catch (err) { setError(err.message); } finally { setBusy(false); }
+  const toggleAuto = async (m, autopay) => {
+    try { await api.patch(`/portal/payment-methods/${m.id}`, { autopay }); setNotice('Payment setting saved.'); load(); }
+    catch (e) { setError(e.message); }
   };
-
-  const toggleAuto = async (m, autopay) => { await api.patch(`/portal/payment-methods/${m.id}`, { autopay }); load(); };
 
   if (!data) return <Card className="p-6"><Skeleton rows={5} /></Card>;
 
   return (
     <div>
-      <PageHeader title="Payment methods" sub="Saved methods for premium payments. Card and bank details are tokenised." actions={<Button onClick={() => setOpen(true)}><Plus size={15} /> Add method</Button>} />
+      <PageHeader title="Payment methods" sub="Cards are entered securely on Stripe Checkout during payment." />
       {notice && <Alert tone="success" className="mb-4">{notice}</Alert>}
       {error && <Alert tone="danger" className="mb-4">{error}</Alert>}
-      <Alert tone="info" className="mb-4" title="Provider pending configuration">{data.notice}</Alert>
-      {data.methods.length === 0 ? <Card><EmptyState icon={CreditCard} title="No saved methods" action={<Button size="sm" onClick={() => setOpen(true)}>Add a method</Button>} /></Card> : (
+      <Alert tone="info" className="mb-4" title="Secure card payments">{data.notice}</Alert>
+      {data.methods.length === 0 ? (
+        <Card><EmptyState icon={CreditCard} title="No saved cards">
+          Add a card securely when you pay your monthly premium on the <Link to="/portal/payments" className="font-semibold text-green-dark underline">Payments page</Link>.
+        </EmptyState></Card>
+      ) : (
         <div className="grid sm:grid-cols-2 gap-3">
           {data.methods.map((m) => (
             <Card key={m.id} className="p-4">
               <div className="flex items-start gap-3">
-                <span className="size-10 rounded-xl bg-navy-50 text-navy grid place-items-center">{m.methodType === 'ach' ? <Landmark size={18} /> : <CreditCard size={18} />}</span>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p className="text-[14px] font-bold">{m.brand} •••• {m.last4}</p>
-                    {m.isDefault && <Badge tone="green">Default</Badge>}
-                  </div>
-                  <p className="text-[12px] text-muted">{m.methodType === 'ach' ? 'Bank account (ACH)' : 'Card'} · expires {m.expMonth}/{m.expYear} · token {m.provider}</p>
+                <span className="size-9 rounded-lg bg-navy-50 text-navy grid place-items-center"><CreditCard size={16} /></span>
+                <div className="flex-1">
+                  <p className="font-semibold text-[13.5px]">{m.brand} •••• {m.last4}</p>
+                  <p className="text-[11.5px] text-muted">{m.methodType === 'ach' ? 'Bank account (ACH)' : 'Card'}{m.expMonth ? ` · expires ${m.expMonth}/${m.expYear}` : ''}</p>
+                  {m.isDefault && <Badge tone="green">Default</Badge>}
                 </div>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2 items-center border-t border-line pt-3">
-                <Checkbox label="Automatic payments" checked={m.autopay} onChange={(e) => toggleAuto(m, e.target.checked)} />
-                {!m.isDefault && <Button size="sm" variant="ghost" onClick={async () => { await api.patch(`/portal/payment-methods/${m.id}`, { makeDefault: true }); load(); }}><Star size={13} /> Set default</Button>}
-                <button onClick={async () => { try { await api.del(`/portal/payment-methods/${m.id}`); load(); } catch (e) { setError(e.message); } }}
-                  className="ml-auto text-[12px] font-semibold text-danger hover:underline inline-flex items-center gap-1" aria-label={`Remove method ending ${m.last4}`}><Trash2 size={13} /> Remove</button>
+                <Button size="sm" variant="outline" onClick={() => toggleAuto(m, !m.autopay)}>{m.autopay ? 'Turn off auto-pay' : 'Turn on auto-pay'}</Button>
               </div>
             </Card>
           ))}
         </div>
       )}
-      <Card className="p-5 mt-4">
-        <h2 className="text-[14px] font-extrabold flex items-center gap-2"><RefreshCcw size={16} className="text-green" /> Automatic payments</h2>
-        <p className="text-[12.5px] text-muted mt-1.5 leading-relaxed">When automatic payments are on, the system schedules a premium attempt before each due date, records the verified result, and retries a failed payment only after you or an administrator acts. A failed payment never cancels coverage automatically.</p>
-        <p className="text-[11.5px] text-muted mt-2">Recurring billing requires a configured payment provider. In this demo, schedules and preferences are stored but no charge is made.</p>
-      </Card>
-
-      <Modal open={open} onClose={() => setOpen(false)} title="Add a payment method"
-        footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button form="pm-form" type="submit" loading={busy}>Save method</Button></>}>
-        <form id="pm-form" onSubmit={add} className="space-y-3.5">
-          <Alert tone="info">Enter test details only. Raw card numbers, CVVs and bank credentials must never be stored in this application.</Alert>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Brand / bank name" required><Input value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} /></Field>
-            <Field label="Method type"><Select value={form.methodType} onChange={(e) => setForm({ ...form, methodType: e.target.value })}><option value="card">Card</option><option value="ach">Bank account (ACH)</option></Select></Field>
-          </div>
-          <Field label="Last four digits" required hint="Use 0002 to test a declined payment.">
-            <Input value={form.last4} onChange={(e) => setForm({ ...form, last4: e.target.value.replace(/\D/g, '').slice(0, 4) })} inputMode="numeric" maxLength={4} placeholder="4242" />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Expiry month"><Select value={form.expMonth} onChange={(e) => setForm({ ...form, expMonth: Number(e.target.value) })}>{Array.from({ length: 12 }).map((_, i) => <option key={i} value={i + 1}>{String(i + 1).padStart(2, '0')}</option>)}</Select></Field>
-            <Field label="Expiry year"><Select value={form.expYear} onChange={(e) => setForm({ ...form, expYear: Number(e.target.value) })}>{[2027, 2028, 2029, 2030, 2031].map((y) => <option key={y}>{y}</option>)}</Select></Field>
-          </div>
-          <Checkbox label="Make this my default method" checked={form.makeDefault} onChange={(e) => setForm({ ...form, makeDefault: e.target.checked })} />
-        </form>
-      </Modal>
     </div>
   );
 }

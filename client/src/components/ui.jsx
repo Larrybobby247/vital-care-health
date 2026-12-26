@@ -168,12 +168,12 @@ export function Alert({ tone = 'info', title, children, className = '' }) {
 export function Disclaimer({ children, className = '' }) {
   return (
     <p className={`text-[11.5px] leading-relaxed text-muted ${className}`}>
-      {children || 'Sample plan amounts and premiums are illustrative examples only. They are not offers, quotes, or guaranteed rates. Coverage, eligibility and prices are set by the issuing insurer after underwriting. This platform does not guarantee approval, coverage, or claim payments.'}
+      {children || 'Plan coverage amounts and monthly premiums are shown on this site. Final eligibility, policy issue and claim decisions are made by the issuing insurer after underwriting. Vital Care Health does not guarantee approval, coverage, or claim payments.'}
     </p>
   );
 }
 
-export const DemoTag = ({ children = 'Demo data' }) => (
+export const DemoTag = ({ children = 'Info' }) => (
   <span className="inline-flex items-center rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-800">{children}</span>
 );
 

@@ -36,7 +36,7 @@ export function AgentDashboard() {
         <StatCard icon={FileText} label="Assigned applications" value={mine.length} hint={`${openApps.length} still open`} to="/agent/applications" />
         <StatCard icon={Users} label="Customer records" value={customers.length} hint="Read-only access" to="/agent/customers" tone="green" />
         <StatCard icon={ClipboardCheck} label="Open enquiries" value={quotes.filter((q) => q.status === 'received').length} hint="Quote requests to follow up" to="/agent/leads" />
-        <StatCard icon={CalendarClock} label="Appointments" value="—" hint="Scheduling not configured" to="/agent/appointments" />
+        <StatCard icon={CalendarClock} label="Appointments" value="—" hint="Contact customers to schedule" to="/agent/appointments" />
       </div>
 
       <div className="grid lg:grid-cols-2 gap-4 mt-4">
@@ -182,10 +182,10 @@ export function AgentApplications() {
 export function AgentAppointments() {
   return (
     <div>
-      <PageHeader title="Appointments" sub="Scheduling is not configured in this environment." />
-      <Card><EmptyState icon={CalendarClock} title="Appointment scheduling is pending configuration"
+      <PageHeader title="Appointments" sub="Arrange customer calls through the communications centre." />
+      <Card><EmptyState icon={CalendarClock} title="No appointments booked"
         action={<LinkButton to="/agent/communications" size="sm">Open communications</LinkButton>}>
-        Connect a calendar or scheduling service to book appointments. No mock calendar is shown, so no one mistakes it for a working schedule.
+        Contact your customers from the communications centre to arrange a call or meeting.
       </EmptyState></Card>
     </div>
   );
@@ -234,7 +234,7 @@ export function AgentReports() {
           </Card>
         </div>
       )}
-      <Alert tone="warn" className="mt-4" title="No invented figures">Commission and individual performance reports need verified production data. They are not populated with fictional numbers.</Alert>
+      <Alert tone="info" className="mt-4" title="Performance reports">Individual commission figures appear here when reported by the finance team.</Alert>
     </div>
   );
 }
@@ -246,7 +246,7 @@ export function AgentProfile() {
       <PageHeader title="Agent profile" sub="Your account details and role scope." />
       <Card className="p-5 max-w-xl">
         <dl className="space-y-2.5 text-[13px]">
-          {[['Name', `${user.firstName} ${user.lastName}`], ['Email', user.email], ['Role', user.roleLabel], ['Region', 'New York (demo)'], ['Licence status', 'Demo — not verified']].map(([k, v]) => (
+          {[['Name', `${user.firstName} ${user.lastName}`], ['Email', user.email], ['Role', user.roleLabel], ['Region', 'New York']].map(([k, v]) => (
             <div key={k} className="flex justify-between gap-3 border-b border-line pb-1.5"><dt className="text-muted">{k}</dt><dd className="font-semibold">{v}</dd></div>
           ))}
         </dl>

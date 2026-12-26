@@ -131,7 +131,7 @@ export function PortalSupport() {
           <Field label="How can we help?" required><Textarea value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} required /></Field>
         </form>
       </Modal>
-      <Disclaimer className="mt-4">Support replies are recorded in the portal. Email notifications about replies are saved to the demo outbox until an email provider is configured.</Disclaimer>
+      <Disclaimer className="mt-4">Support replies are recorded in the portal and you receive a notification in your account.</Disclaimer>
     </div>
   );
 }

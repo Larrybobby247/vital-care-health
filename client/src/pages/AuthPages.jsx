@@ -1,18 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
-import { ShieldCheck, Eye, EyeOff, CircleCheck, KeyRound, Mail, Info } from 'lucide-react';
+import { ShieldCheck, Eye, EyeOff, Mail, KeyRound } from 'lucide-react';
 import { Logo, Button, Field, Input, Checkbox, Alert, Card } from '../components/ui.jsx';
 import { useAuth } from '../lib/auth.jsx';
 import { api } from '../lib/api.js';
-
-const DEMO = [
-  ['customer@vitalcare.demo', 'Customer'],
-  ['admin@vitalcare.demo', 'Super Admin'],
-  ['administrator@vitalcare.demo', 'Administrator'],
-  ['agent@vitalcare.demo', 'Insurance Agent'],
-  ['claims@vitalcare.demo', 'Claims Officer'],
-  ['finance@vitalcare.demo', 'Finance Officer']
-];
 
 function AuthShell({ title, sub, children, aside }) {
   return (
@@ -26,7 +17,7 @@ function AuthShell({ title, sub, children, aside }) {
             <div className="mt-7">{children}</div>
           </div>
         </div>
-        <p className="text-[11px] text-muted text-center">© {new Date().getFullYear()} Vital Care Health · Demo environment with fictional data</p>
+        <p className="text-[11px] text-muted text-center">© {new Date().getFullYear()} Vital Care Health · vitalcareh.com · info@vitalcareh.com · +1 (640) 279-5573</p>
       </div>
       <div className="hidden lg:block relative">
         <img src="https://images.unsplash.com/photo-1543269865-cbf427effbad?auto=format&fit=crop&w=1400&q=80"
@@ -45,20 +36,10 @@ function AuthShell({ title, sub, children, aside }) {
   );
 }
 
-function DemoBox() {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="mt-6 rounded-xl border border-dashed border-amber-300 bg-amber-50/70 p-3.5">
-      <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-2 text-[12px] font-bold text-amber-800" aria-expanded={open}>
-        <Info size={14} /> Demo accounts (password: Demo!2345)
-      </button>
-      {open && (
-        <ul className="mt-2 space-y-1 text-[11.5px] text-amber-900">
-          {DEMO.map(([email, role]) => <li key={email} className="flex justify-between gap-2"><code className="font-mono">{email}</code><span>{role}</span></li>)}
-        </ul>
-      )}
-    </div>
-  );
+function nextPathFor(u, from) {
+  if (u.role !== 'customer') return from || (u.role === 'insurance_agent' ? '/agent/dashboard' : '/admin/dashboard');
+  if (!u.hasActivePlan) return '/portal/checkout';
+  return from || '/portal/dashboard';
 }
 
 export function Login() {
@@ -71,16 +52,15 @@ export function Login() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (user) navigate(user.role === 'customer' ? '/portal/dashboard' : user.role === 'insurance_agent' ? '/agent/dashboard' : '/admin/dashboard', { replace: true });
-  }, [user, navigate]);
+    if (user) navigate(nextPathFor(user, location.state?.from), { replace: true });
+  }, [user, navigate, location.state]);
 
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true); setError('');
     try {
       const u = await login(form.email, form.password);
-      const target = location.state?.from || (u.role === 'customer' ? '/portal/dashboard' : u.role === 'insurance_agent' ? '/agent/dashboard' : '/admin/dashboard');
-      navigate(target, { replace: true });
+      navigate(nextPathFor(u, location.state?.from), { replace: true });
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
 
@@ -102,18 +82,22 @@ export function Login() {
         <Button type="submit" className="w-full" size="lg" loading={busy}>Sign in</Button>
         <p className="text-center text-[13px] text-muted">New to Vital Care Health? <Link to="/register" className="font-semibold text-green-dark">Create an account</Link></p>
       </form>
-      <DemoBox />
     </AuthShell>
   );
 }
 
 export function Register() {
-  const { register } = useAuth();
+  const { register, refresh } = useAuth();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const plan = params.get('plan') || '';
   const [form, setForm] = useState({ firstName: '', lastName: '', email: '', phone: '', password: '', confirmPassword: '', acceptTerms: false });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
+  const [code, setCode] = useState('');
+  const [devCode, setDevCode] = useState('');
+  const [notice, setNotice] = useState('');
   const [show, setShow] = useState(false);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
 
@@ -126,32 +110,57 @@ export function Register() {
     e.preventDefault();
     setBusy(true); setError('');
     try {
-      const data = await register(form);
+      const data = await register({ ...form, planSlug: plan });
       setResult(data);
+      setDevCode(data.verification?.devCode || '');
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
+  };
+
+  const verify = async (e) => {
+    e.preventDefault();
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api.post('/auth/verify-code', { email: form.email, code });
+      await refresh();
+      navigate(plan ? `/portal/checkout?plan=${encodeURIComponent(plan)}` : '/portal/checkout', { replace: true });
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
+  };
+
+  const resend = async () => {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const r = await api.post('/auth/resend-code');
+      setNotice(r.message);
+      if (r.devCode) setDevCode(r.devCode);
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
 
   if (result) {
     return (
-      <AuthShell title="Check your email" sub="One more step to finish your account.">
-        <div className="space-y-4">
-          <Alert tone="success" title="Account created">We sent a verification message to {form.email}.</Alert>
-          {result.verification?.demoLink && (
-            <Card className="p-4">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-amber-700">Demo environment</p>
-              <p className="text-[12.5px] text-muted mt-1">Email delivery is not configured. Use this link to verify now:</p>
-              <Link to={result.verification.demoLink} className="mt-2 inline-block text-[12.5px] font-semibold text-green-dark underline break-all">{result.verification.demoLink}</Link>
-            </Card>
+      <AuthShell title="Verify your email" sub={`We sent a 6-digit code to ${form.email}.`}>
+        <form onSubmit={verify} className="space-y-4" noValidate>
+          <Alert tone="success" title="Account created">Enter the code from your email to verify your address. The code expires in 15 minutes.</Alert>
+          {devCode && (
+            <Alert tone="info" title="Local development">{`Email is not connected on this machine. Your code is ${devCode}.`}</Alert>
           )}
-          <Button onClick={() => navigate('/portal/dashboard')} className="w-full" size="lg">Continue to portal</Button>
-          <p className="text-[11.5px] text-muted text-center">You can use your account now. Some actions need a verified email address.</p>
-        </div>
+          <Field label="6-digit verification code" required>
+            <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" className="text-center text-[22px] font-bold tracking-[0.4em]" />
+          </Field>
+          {notice && <Alert tone="success">{notice}</Alert>}
+          {error && <Alert tone="danger">{error}</Alert>}
+          <Button type="submit" className="w-full" size="lg" loading={busy} disabled={code.length !== 6}>Verify and continue</Button>
+          <div className="flex items-center justify-between text-[12.5px]">
+            <button type="button" onClick={resend} disabled={busy} className="font-semibold text-green-dark disabled:opacity-50">Resend code</button>
+            <span className="text-muted">Paid plan access starts after checkout.</span>
+          </div>
+        </form>
       </AuthShell>
     );
   }
 
   return (
-    <AuthShell title="Create your account" sub="Apply for coverage, track requests, and manage your policy online."
+    <AuthShell title="Create your account" sub={plan ? 'Create your account, verify your email, then pay for your selected plan.' : 'Create your account, verify your email, then choose your plan.'}
       aside="Create an account to request information, view documents, and manage payments securely.">
       <form onSubmit={submit} className="space-y-4" noValidate>
         <div className="grid grid-cols-2 gap-3">
@@ -172,6 +181,7 @@ export function Register() {
         <Field label="Confirm password" required><Input type={show ? 'text' : 'password'} value={form.confirmPassword} onChange={set('confirmPassword')} autoComplete="new-password" /></Field>
         <Checkbox checked={form.acceptTerms} onChange={set('acceptTerms')}
           label={<span>I accept the <Link to="/terms" className="underline text-green-dark">Terms and Conditions</Link> and <Link to="/privacy-policy" className="underline text-green-dark">Privacy Policy</Link>.</span>} />
+        {plan && <p className="text-[12px] text-muted">Selected plan: <span className="font-semibold text-navy capitalize">{plan}</span>. You will pay for it after you verify your email.</p>}
         {error && <Alert tone="danger">{error}</Alert>}
         <Button type="submit" className="w-full" size="lg" loading={busy}>Create account</Button>
         <p className="text-center text-[13px] text-muted">Already have an account? <Link to="/login" className="font-semibold text-green-dark">Sign in</Link></p>
@@ -190,15 +200,15 @@ export function ForgotPassword() {
     try { setSent(await api.post('/auth/forgot-password', { email })); } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
   return (
-    <AuthShell title="Reset your password" sub="Enter your email and we will create a reset link.">
+    <AuthShell title="Reset your password" sub="Enter your email and we will send you a reset link.">
       {sent ? (
         <div className="space-y-4">
           <Alert tone="success" title="Check your email">{sent.message}</Alert>
-          {sent.token && (
+          {sent.devLink && (
             <Card className="p-4">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-amber-700">Demo environment</p>
-              <p className="text-[12.5px] text-muted mt-1">No email provider is configured. Continue with this link:</p>
-              <Link to={sent.demoLink} className="mt-2 inline-block text-[12.5px] font-semibold text-green-dark underline">Set a new password</Link>
+              <p className="text-[11px] font-bold uppercase tracking-wide text-amber-700">Local development</p>
+              <p className="text-[12.5px] text-muted mt-1">Email is not connected on this machine. Continue with this link:</p>
+              <Link to={sent.devLink} className="mt-2 inline-block text-[12.5px] font-semibold text-green-dark underline">Set a new password</Link>
             </Card>
           )}
           <Link to="/login" className="block text-center text-[13px] font-semibold text-green-dark">Back to sign in</Link>
@@ -252,13 +262,14 @@ export function ResetPassword() {
 export function VerifyEmail() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const { refresh } = useAuth();
   const token = params.get('token') || '';
   const [state, setState] = useState({ status: 'working', message: '' });
 
   useEffect(() => {
     if (!token) { setState({ status: 'error', message: 'This link has no verification code.' }); return; }
     api.post('/auth/verify-email', { token })
-      .then((d) => setState({ status: 'ok', message: d.message }))
+      .then(async (d) => { await refresh(); setState({ status: 'ok', message: d.message }); })
       .catch((e) => setState({ status: 'error', message: e.message }));
   }, [token]);
 
@@ -268,14 +279,14 @@ export function VerifyEmail() {
       {state.status === 'ok' && (
         <div className="space-y-4">
           <Alert tone="success" title="Verified">{state.message}</Alert>
-          <Button onClick={() => navigate('/portal/dashboard')} className="w-full" size="lg">Go to my portal</Button>
+          <Button onClick={() => navigate('/portal')} className="w-full" size="lg">Continue</Button>
         </div>
       )}
       {state.status === 'error' && (
         <div className="space-y-4">
           <Alert tone="danger" title="We could not verify this link">{state.message}</Alert>
           <p className="text-[12.5px] text-muted">Sign in and use “Resend verification” in Security settings.</p>
-          <Button onClick={() => navigate('/login')} variant="outline" className="w-full">Sign in</Button>
+          <Button onClick={() => navigate('/login')} variant="outline" className="w-full"><KeyRound size={15} /> Sign in</Button>
         </div>
       )}
     </AuthShell>

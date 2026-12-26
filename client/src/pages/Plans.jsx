@@ -27,13 +27,13 @@ export function PlansPage() {
     <div>
       <section className="bg-soft border-b border-line">
         <div className="container-page py-12 sm:py-16">
-          <Badge tone="green">Illustrative plan guide</Badge>
-          <h1 className="mt-3 text-[34px] sm:text-[44px] leading-[1.08] font-extrabold max-w-3xl">Coverage levels to start the conversation</h1>
+          <Badge tone="green">Insurance plans</Badge>
+          <h1 className="mt-3 text-[34px] sm:text-[44px] leading-[1.08] font-extrabold max-w-3xl">Choose the coverage that fits your family</h1>
           <p className="mt-4 text-[15.5px] text-muted max-w-2xl leading-relaxed">
-            Compare five sample coverage levels from our benefits guide. Use them to understand the range of protection available. Actual products, prices and eligibility come from the issuing insurer.
+            Compare five plans with clear monthly premiums and coverage amounts. Choose a plan, create your account, and pay securely online to activate it.
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
-            <LinkButton to="/get-a-quote" size="lg">Request information</LinkButton>
+            <LinkButton to="/register" size="lg">Get started</LinkButton>
             <Button variant="outline" size="lg" onClick={() => setCompare(true)} disabled={selected.length < 2}>
               <Scale size={16} /> Compare selected {selected.length > 0 && `(${selected.length})`}
             </Button>
@@ -58,12 +58,12 @@ export function PlansPage() {
                   </label>
                 </div>
                 <div className="mt-5 grid grid-cols-2 gap-3 rounded-xl bg-soft p-3.5">
-                  <div><p className="text-[10.5px] uppercase tracking-wide text-muted font-semibold">Sample coverage</p><p className="text-[19px] font-extrabold text-navy mt-0.5">{money(p.sampleCoverage)}</p></div>
-                  <div><p className="text-[10.5px] uppercase tracking-wide text-muted font-semibold">Sample monthly</p><p className="text-[19px] font-extrabold text-navy mt-0.5">{money(p.samplePremium)}</p></div>
+                  <div><p className="text-[10.5px] uppercase tracking-wide text-muted font-semibold">Coverage</p><p className="text-[19px] font-extrabold text-navy mt-0.5">{money(p.sampleCoverage)}</p></div>
+                  <div><p className="text-[10.5px] uppercase tracking-wide text-muted font-semibold">Monthly premium</p><p className="text-[19px] font-extrabold text-navy mt-0.5">{money(p.samplePremium)}</p></div>
                 </div>
                 <p className="text-[13px] text-muted mt-4 leading-relaxed">{p.description}</p>
                 <div className="mt-4">
-                  <p className="text-[11px] font-bold uppercase tracking-wide text-muted">Potential benefits</p>
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-muted">Benefits</p>
                   <ul className="mt-2 space-y-1.5">
                     {p.benefits.map((b) => <li key={b} className="flex gap-2 text-[12.5px] text-ink/80"><CheckCircle2 size={14} className="text-green shrink-0 mt-0.5" />{b}</li>)}
                   </ul>
@@ -71,7 +71,7 @@ export function PlansPage() {
                 <p className="mt-4 text-[12px] text-muted"><span className="font-semibold text-ink">Designed for:</span> {p.audience}</p>
                 <div className="mt-auto pt-5 flex gap-2">
                   <LinkButton to={`/plans/${p.slug}`} variant="outline" size="sm" className="flex-1">View Details</LinkButton>
-                  <LinkButton to={`/get-a-quote?plan=${p.slug}`} size="sm" className="flex-1">Request info</LinkButton>
+                  <LinkButton to={`/register?plan=${p.slug}`} size="sm" className="flex-1">Choose Plan</LinkButton>
                 </div>
               </Card>
             ))}
@@ -82,10 +82,10 @@ export function PlansPage() {
 
       <section className="bg-soft py-14">
         <div className="container-page">
-          <SectionHeading eyebrow="Side by side" title="Sample coverage comparison" sub="A quick view of the illustrative range. Scroll sideways on a small screen." />
+          <SectionHeading eyebrow="Side by side" title="Plan comparison" sub="A quick view of coverage and monthly premiums. Scroll sideways on a small screen." />
           <div className="mt-6 overflow-x-auto card">
             <table className="w-full min-w-[720px] text-sm">
-              <caption className="sr-only">Comparison of illustrative life insurance plans</caption>
+              <caption className="sr-only">Comparison of life insurance plans</caption>
               <thead>
                 <tr className="bg-navy text-white text-left">
                   <th scope="col" className="p-3.5 font-semibold text-[12px] uppercase tracking-wide">Plan</th>
@@ -93,7 +93,7 @@ export function PlansPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {[['Sample coverage', (p) => money(p.sampleCoverage)], ['Sample monthly premium', (p) => money(p.samplePremium)],
+                {[['Coverage', (p) => money(p.sampleCoverage)], ['Monthly premium', (p) => money(p.samplePremium)],
                   ['Positioning', (p) => p.positioning], ['Designed for', (p) => p.audience],
                   ['Benefit highlights', (p) => `${p.benefits.length} listed`]].map(([label, fn]) => (
                   <tr key={label}>
@@ -109,7 +109,7 @@ export function PlansPage() {
 
       <section className="container-page py-14 grid lg:grid-cols-2 gap-10">
         <div>
-          <SectionHeading eyebrow="Optional add-ons" title="Sample insurance riders" sub="Riders add specific benefits to a policy. Availability and cost depend on the insurer and the approved product." />
+          <SectionHeading eyebrow="Optional add-ons" title="Insurance riders" sub="Riders add specific benefits to a policy. Availability and cost depend on the plan and insurer rules." />
           <div className="mt-5 space-y-3">
             {products[0]?.riders?.map((r) => (
               <Card key={r.name} className="p-4">
@@ -120,7 +120,7 @@ export function PlansPage() {
           </div>
         </div>
         <div>
-          <SectionHeading eyebrow="Eligibility" title="What the insurer will review" sub="These are general steps, not a full list of requirements. The approved product sets the real rules." />
+          <SectionHeading eyebrow="Eligibility" title="What the insurer will review" sub="These are general steps, not a full list of requirements." />
           <Card className="mt-5 p-5">
             <ul className="space-y-2.5">
               {products[0]?.eligibility?.map((e) => (
@@ -128,7 +128,7 @@ export function PlansPage() {
               ))}
             </ul>
           </Card>
-          <Alert tone="warn" className="mt-4" title="Nothing here is an offer">Applying does not guarantee approval, a specific price, or coverage. Only the issuing insurer can decide.</Alert>
+          <Alert tone="info" className="mt-4" title="Good to know">Coverage and final eligibility are confirmed by the issuing insurer after underwriting.</Alert>
         </div>
       </section>
 
@@ -140,9 +140,9 @@ export function PlansPage() {
       </section>
 
       <section className="container-page py-14 text-center">
-        <h2 className="text-[26px] font-extrabold">Ready to look at the details?</h2>
-        <p className="text-muted mt-2 max-w-xl mx-auto text-sm">Request information and our team will explain the next steps. No obligation.</p>
-        <div className="mt-5 flex flex-wrap justify-center gap-3"><LinkButton to="/get-a-quote" size="lg">Request information</LinkButton><LinkButton to="/contact" variant="outline" size="lg">Talk to us first</LinkButton></div>
+        <h2 className="text-[26px] font-extrabold">Ready to get covered?</h2>
+        <p className="text-muted mt-2 max-w-xl mx-auto text-sm">Create your account, verify your email, and pay for your plan securely online.</p>
+        <div className="mt-5 flex flex-wrap justify-center gap-3"><LinkButton to="/register" size="lg">Get started</LinkButton><LinkButton to="/contact" variant="outline" size="lg">Talk to us first</LinkButton></div>
       </section>
 
       <Modal open={compare} onClose={() => setCompare(false)} title="Compare your selected plans" wide
@@ -154,8 +154,8 @@ export function PlansPage() {
                 <th className="py-2 pr-3">Feature</th>{chosen.map((p) => <th key={p.id} className="py-2 px-3">{p.name}</th>)}
               </tr></thead>
               <tbody className="divide-y divide-line text-[12.5px]">
-                <tr><th className="py-2.5 pr-3 text-left font-semibold bg-soft/50">Sample coverage</th>{chosen.map((p) => <td key={p.id} className="py-2.5 px-3">{money(p.sampleCoverage)}</td>)}</tr>
-                <tr><th className="py-2.5 pr-3 text-left font-semibold bg-soft/50">Sample premium</th>{chosen.map((p) => <td key={p.id} className="py-2.5 px-3">{money(p.samplePremium)}/mo</td>)}</tr>
+                <tr><th className="py-2.5 pr-3 text-left font-semibold bg-soft/50">Coverage</th>{chosen.map((p) => <td key={p.id} className="py-2.5 px-3">{money(p.sampleCoverage)}</td>)}</tr>
+                <tr><th className="py-2.5 pr-3 text-left font-semibold bg-soft/50">Monthly premium</th>{chosen.map((p) => <td key={p.id} className="py-2.5 px-3">{money(p.samplePremium)}/mo</td>)}</tr>
                 <tr><th className="py-2.5 pr-3 text-left font-semibold bg-soft/50">Designed for</th>{chosen.map((p) => <td key={p.id} className="py-2.5 px-3">{p.audience}</td>)}</tr>
                 <tr><th className="py-2.5 pr-3 text-left font-semibold bg-soft/50 align-top">Benefits</th>{chosen.map((p) => <td key={p.id} className="py-2.5 px-3"><ul className="space-y-1">{p.benefits.map((b) => <li key={b}>• {b}</li>)}</ul></td>)}</tr>
               </tbody>
@@ -204,19 +204,20 @@ export function PlanDetail() {
             <p className="mt-4 text-[15px] text-white/75 max-w-xl leading-relaxed">{product.description}</p>
             <p className="mt-4 text-[12.5px] text-white/60">{product.audience}</p>
             <div className="mt-6 flex flex-wrap gap-3">
-              <LinkButton to={`/get-a-quote?plan=${product.slug}`} size="lg">Request Information</LinkButton>
-              <Button variant="outline" size="lg" className="!bg-white/10 !text-white !border-white/30 hover:!bg-white/20" onClick={() => navigate('/contact')}>Contact us</Button>
+              <LinkButton to={`/register?plan=${product.slug}`} size="lg">Choose {product.name} Plan</LinkButton>
+              <Button variant="outline" size="lg" className="!bg-white/10 !text-white !border-white/30 hover:!bg-white/20" onClick={() => navigate(`/get-a-quote?plan=${product.slug}`)}>Request information</Button>
             </div>
           </div>
           <div className="rounded-2xl bg-white p-6 text-ink shadow-xl">
-            <p className="text-[11px] font-bold uppercase tracking-wide text-muted">Illustrative example</p>
+            <p className="text-[11px] font-bold uppercase tracking-wide text-muted">Plan pricing</p>
             <p className="mt-2 text-[40px] leading-none font-extrabold text-navy">{money(product.sampleCoverage)}</p>
-            <p className="text-[12px] text-muted mt-1">sample coverage amount</p>
+            <p className="text-[12px] text-muted mt-1">coverage amount</p>
             <hr className="my-4 border-line" />
             <p className="text-[26px] font-extrabold text-navy leading-none">{money(product.samplePremium)}<span className="text-[13px] font-normal text-muted"> / month</span></p>
-            <p className="text-[12px] text-muted mt-1">sample monthly premium</p>
-            <div className="mt-4 rounded-lg bg-amber-50 border border-amber-200 p-3 text-[11px] text-amber-800 leading-relaxed">
-              Illustrative only. This is not a quote, an offer, or a guaranteed rate. Pricing depends on underwriting.
+            <p className="text-[12px] text-muted mt-1">monthly premium</p>
+            <LinkButton to={`/register?plan=${product.slug}`} size="lg" className="w-full mt-4">Get Started</LinkButton>
+            <div className="mt-3 rounded-lg bg-green-50 border border-green/20 p-3 text-[11px] text-green-dark leading-relaxed">
+              Pay securely online with Stripe after you create your account. Your plan starts as soon as payment is confirmed.
             </div>
           </div>
         </div>
@@ -224,8 +225,8 @@ export function PlanDetail() {
 
       <section className="container-page py-12 grid lg:grid-cols-[1.6fr_1fr] gap-10">
         <div>
-          <h2 className="text-[22px] font-extrabold">Potential benefits</h2>
-          <p className="text-sm text-muted mt-1">What this sample level is designed to help with, if the insurer approves a policy.</p>
+          <h2 className="text-[22px] font-extrabold">Plan benefits</h2>
+          <p className="text-sm text-muted mt-1">What this plan is designed to help with.</p>
           <ul className="mt-4 space-y-3">
             {product.benefits.map((b) => (
               <li key={b} className="flex gap-3 rounded-xl border border-line p-3.5">
@@ -268,24 +269,23 @@ export function PlanDetail() {
           <Card className="p-5">
             <p className="font-bold text-[14px] flex items-center gap-2"><ShieldCheck size={16} className="text-green" /> Next steps</p>
             <ol className="mt-3 space-y-2.5 text-[12.5px] text-muted">
-              <li>1. Request information about this level.</li>
-              <li>2. Our team contacts you to confirm details.</li>
-              <li>3. You complete an application if you choose.</li>
-              <li>4. The insurer underwrites and decides.</li>
+              <li>1. Create your account and verify your email.</li>
+              <li>2. Pay your first monthly premium on Stripe.</li>
+              <li>3. Your policy activates and appears in your dashboard.</li>
+              <li>4. Manage payments, beneficiaries and claims online.</li>
             </ol>
-            <LinkButton to={`/get-a-quote?plan=${product.slug}`} className="w-full mt-4">Request Information</LinkButton>
+            <LinkButton to={`/register?plan=${product.slug}`} className="w-full mt-4">Choose Plan</LinkButton>
             <LinkButton to="/how-it-works" variant="ghost" size="sm" className="w-full mt-1.5">How it works <ArrowRight size={14} /></LinkButton>
           </Card>
           <Card className="p-5">
             <p className="font-bold text-[14px]">Important disclosures</p>
             <div className="mt-2 space-y-2.5 text-[11.5px] text-muted leading-relaxed">
-              <p>Sample amounts come from a benefits guide and are illustrative examples only.</p>
-              <p>This page is not an offer of insurance. Coverage, pricing and eligibility are decided by the issuing insurer after underwriting.</p>
-              <p>No carrier partnership or licence number is claimed until verified.</p>
+              <p>Coverage and monthly premiums are shown for this plan. Your first payment is due at checkout.</p>
+              <p>Final eligibility and policy issue are confirmed by the issuing insurer after underwriting.</p>
               <p>Vital Care Health does not guarantee approval, coverage, or claim payments.</p>
             </div>
           </Card>
-          <Alert tone="info" title="Prefer to talk?">Call (555) 010-0140 or use the contact form. Hours: Mon–Fri, 9:00 AM–6:00 PM ET. <Link to="/contact" className="font-semibold underline">Contact page</Link></Alert>
+          <Alert tone="info" title="Prefer to talk?">Call +1 (640) 279-5573 or email info@vitalcareh.com. Hours: Mon–Fri, 9:00 AM–6:00 PM ET. <Link to="/contact" className="font-semibold underline">Contact page</Link></Alert>
         </aside>
       </section>
     </div>

@@ -2,11 +2,9 @@
 
 One connected application: a public marketing site, a customer portal at `/portal`, an admin
 workspace at `/admin`, and an agent workspace at `/agent`. All four use one Express API and one
-SQLite database, so data changes are visible everywhere immediately.
+SQLite database.
 
-> **Demo environment.** Every policy, payment, claim, notification and document is fictional and
-> labelled as simulated. No insurer, payment provider, email, SMS, storage, e-signature or identity
-> service is connected. Nothing here is an offer of insurance.
+**Domain:** https://vitalcareh.com · **Email:** info@vitalcareh.com · **Phone:** +1 (640) 279-5573
 
 ## Stack
 
@@ -14,139 +12,127 @@ SQLite database, so data changes are visible everywhere immediately.
 | --- | --- |
 | Frontend | React 18 + Vite + React Router + Tailwind CSS v4 + Lucide icons + Recharts |
 | Backend | Node.js + Express (REST, cookies, JWT sessions) |
-| Database | SQLite through `better-sqlite3` (modular SQL, easy to port to PostgreSQL) |
-| Hosting | Any Node host; `render.yaml` gives a one-click Render demo |
-| Auth | HTTP-only session cookie, JWT, bcrypt password hashing, role permissions |
-| Files | Private storage adapter boundary (demo returns labelled placeholders) |
+| Database | SQLite through `better-sqlite3` |
+| Hosting | Render (`render.yaml` blueprint) |
+| Auth | HTTP-only session cookie, JWT, bcrypt password hashing, email verification codes |
+| Email | Resend API (6-digit verification codes, password reset links, receipts) |
+| Payments | Stripe Checkout (monthly plan subscriptions and premium payments) + Stripe webhooks |
 
-## Run it
+## Customer sign-up and payment flow
+
+1. Visitor opens **Plans**, clicks **Choose Plan** (or **Get Started** on a plan page).
+2. They create an account. The server sends a 6-digit verification code by email through Resend.
+3. They enter the code. The account is verified.
+4. They land on **Activate your plan** (`/portal/checkout`), where the selected plan is shown with
+   its monthly premium. **Pay with Stripe** opens Stripe Checkout.
+5. When Stripe confirms the payment (webhook and return page), the server creates the policy, the
+   subscription and the first payment record, then unlocks `/portal/dashboard`.
+6. A customer cannot open any portal page or portal API route before they have an active paid plan.
+   Signing in again before paying returns them to the checkout page.
+
+## Run locally
 
 ```bash
 npm install
-cp .env.example .env      # optional for local demo
-npm run seed -- --force   # rebuild the demo database
+cp .env.example .env      # fill in Resend and Stripe keys for full functionality
+npm run seed -- --force   # create tables and seed plans, content and admin (if ADMIN_PASSWORD is set)
 npm run build             # build the frontend into dist/
 npm start                 # http://localhost:3000
 ```
 
-For frontend development with hot reload:
+Without `RESEND_API_KEY`, verification codes and reset links are written to `data/outbox.log` and
+shown on the screen in development only. Without `STRIPE_SECRET_KEY`, checkout shows a clear error.
 
-```bash
-node server/index.js      # API on :3000
-npm run dev               # (vite dev server on :5173 with /api proxy)
-```
+## Environment variables (Render)
 
-## Demo accounts
+Set these in Render → your service → **Environment**. `render.yaml` already defines the non-secret
+ones.
 
-Password for all accounts: **Demo!2345**
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `NODE_ENV` | yes | `production` |
+| `APP_URL` | yes | `https://vitalcareh.com` (used in emails and Stripe redirect links) |
+| `JWT_SECRET` | yes | Signs session tokens. Render can generate it. |
+| `ADMIN_EMAIL` | yes | First admin login. Default `info@vitalcareh.com`. |
+| `ADMIN_PASSWORD` | yes | Password for the first admin account. At least 10 characters. |
+| `RESEND_API_KEY` | yes | Resend API key for verification codes, reset links and receipts. |
+| `EMAIL_FROM` | yes | `Vital Care Health <info@vitalcareh.com>` (domain must be verified in Resend). |
+| `STRIPE_SECRET_KEY` | yes | Stripe secret key (`sk_live_...` or `sk_test_...`). |
+| `STRIPE_WEBHOOK_SECRET` | yes | Signing secret (`whsec_...`) for `https://vitalcareh.com/api/stripe/webhook`. |
+| `COMPANY_EMAIL` | no | Defaults to `info@vitalcareh.com`. |
+| `COMPANY_PHONE` | no | Defaults to `+1 (640) 279-5573`. |
 
-| Email | Role |
-| --- | --- |
-| `customer@vitalcare.demo` | Customer (2 policies, grace period, claim, beneficiary request) |
-| `customer2@vitalcare.demo` | Customer (1 active policy, application in underwriting) |
-| `customer3@vitalcare.demo` | Customer (Platinum policy) |
-| `admin@vitalcare.demo` | Super Admin |
-| `administrator@vitalcare.demo` | Administrator |
-| `agent@vitalcare.demo` | Insurance Agent |
-| `claims@vitalcare.demo` | Claims Officer |
-| `finance@vitalcare.demo` | Finance Officer |
-| `support@vitalcare.demo` | Customer Support |
-| `content@vitalcare.demo` | Content Manager |
+Optional, only if those services are added later: `TWILIO_*`, `S3_*`, `ESIGN_*`, `IDENTITY_*`,
+`CARRIER_*`.
 
-Registration, email verification, password reset and quote/contact submissions all work. Email is
-not delivered: messages are written to `data/outbox.log`, and verification/reset links are returned
-in the API response while `NODE_ENV` is not `production`. The UI shows those links in a clearly
-marked demo box.
+### Resend setup
 
-## What is implemented
+1. Add and verify the domain `vitalcareh.com` in Resend (DNS records).
+2. Create an API key with sending permission.
+3. Set `RESEND_API_KEY` in Render. The sender `info@vitalcareh.com` must be on the verified domain.
 
-**Public site** — home, about, plans (list, detail, comparison, riders, eligibility), multi-step
-quote/request form with draft saving, how it works, benefits, resource centre with search and
-categories, searchable FAQs, contact form, and five legal/disclosure pages.
+### Stripe setup
 
-**Customer portal** — dashboard with real per-customer figures, policies and policy detail,
-applications, payments and simulated premium payment flow (success and test decline), payment
-history with filters and receipts, payment methods with autopay preference, beneficiaries with
-allocation validation and tracked change requests, claims submission and tracking with a timeline
-and document requests, document centre, notification centre with preferences, secure support
-tickets and messages, profile, security (password, sessions, MFA preference, email verification)
-and settings (communication, privacy, closure request).
+1. In Stripe → Developers → API keys, copy the secret key into `STRIPE_SECRET_KEY`.
+2. In Stripe → Developers → Webhooks, add endpoint `https://vitalcareh.com/api/stripe/webhook`.
+3. Subscribe to `checkout.session.completed`, `customer.subscription.updated`,
+   `customer.subscription.deleted`, `invoice.payment_failed`.
+4. Copy the signing secret into `STRIPE_WEBHOOK_SECRET`.
+5. Plan prices are defined in the app from the approved plan prices (Basic $50, Bronze $90,
+   Silver $150, Gold $240, Platinum $400 per month). Stripe Checkout creates the monthly
+   subscription from these amounts, so no extra Stripe price IDs are needed.
 
-**Admin** — live metrics and charts, customers with detail tabs, internal notes, account status;
-applications with assignment, internal notes and manual insurer-decision records; policies;
-payments with mandatory-reason manual adjustments and CSV export; claims with officer assignment,
-document requests and insurer decision records; beneficiary request approval workflow; product
-management with illustrative/approved pricing flags and visibility control; CMS for pages, articles
-and FAQs; staff management with the seven roles; agents; support; documents; notifications;
-reports with CSV exports; audit log; settings with integration status and the demo outbox.
+## Plan prices
 
-**Agent workspace** — assigned customers, leads, applications with follow-up notes, communications,
-reports and profile. Appointment scheduling is honestly disabled until a calendar service is
-configured.
+| Plan | Coverage | Monthly premium |
+| --- | --- | --- |
+| Basic | $100,000 | $50 |
+| Bronze | $250,000 | $90 |
+| Silver | $500,000 | $150 |
+| Gold | $750,000 | $240 |
+| Platinum | $1,000,000 | $400 |
 
 ## Security notes
 
 - Passwords hashed with bcrypt; sessions stored server-side and revocable.
-- Every private API route is permission-checked on the server; the UI hiding a link is never the
-  only control.
-- Parameterised SQL everywhere (no string-built queries with user input).
-- Rate limiting on auth and public form endpoints, security headers, JSON body limit.
-- Payments: only a brand, last four digits and a test token are stored. Policy status never changes
-  because a browser reported success; the server writes the result and the webhook record.
-- Audit logging for staff actions, including manual payment adjustments with reasons.
-- Sensitive integration secrets belong in `.env`, never in frontend code.
-
-Compliance work still required: legal review of all template pages, 23 NYCRR Part 500 controls
-(retention, MFA provider, access monitoring, backups), 11 NYCRR Part 420 privacy review, carrier
-agreements, licensing verification and real payment/email/SMS/storage credentials.
+- Every private API route is permission-checked on the server.
+- Parameterised SQL everywhere.
+- Rate limiting on auth and public endpoints, security headers, JSON body limit.
+- Verification codes are stored hashed, expire after 15 minutes and lock after 6 wrong attempts.
+- Stripe webhook signatures are verified against the raw request body. Policy and payment status
+  never change because a browser reported success.
+- Card numbers are entered only on Stripe Checkout and are never stored on our servers.
+- Audit logging for staff actions.
 
 ## Project structure
 
 ```
 server/
-  index.js        app setup, headers, rate limits, static dist
+  index.js        app setup, headers, rate limits, static dist, webhook mount
+  config.js       company details and integration status
   db.js           schema, migrations, audit/notify helpers
-  seed.js         demo dataset (clearly fictional)
+  seed.js         plans, content and admin bootstrap
   auth.js         sessions, JWT, role permissions
-  mailer.js       email/SMS adapter boundary (writes to data/outbox.log)
+  mailer.js       Resend email delivery (outbox fallback in local development)
+  stripe.js       Stripe REST calls and webhook signature verification
+  billing.js      plan checkout, premium checkout, webhook handler
   routes/         auth.js, public.js, portal.js, admin.js
 client/src/
   components/     ui.jsx (design system), PublicLayout, DashLayout
   pages/          Home, Plans, Content, Resources, Quote, AuthPages
-  pages/portal/   dashboard, policies, payments, beneficiaries, claims, library, support, account
+  pages/portal/   checkout, dashboard, policies, payments, beneficiaries, claims, library, support, account
   pages/admin/    overview, customers, operations, finance, catalog, content, system
   pages/agent/    agent workspace
   lib/            api client, auth context and route guards
 ```
 
-## Put the demo online (Render)
+## Deploy on Render
 
-The repository includes `render.yaml`, so Render can host the whole app (frontend and API) on one
-URL. Open this link, sign in with GitHub, and approve the plan:
-
-```
-https://render.com/deploy?repo=https://github.com/Larrybobby247/vital-care-health
-```
-
-Notes for the free plan:
-
-- The service sleeps after about 15 minutes without visitors. The next visit takes about a minute
-  to wake up.
-- The disk is temporary, so the demo database is rebuilt from `server/seed.js` on every start. Any
-  data you add disappears on restart.
-- `NODE_ENV=production` hides the demo verification and reset links. Use the demo accounts to sign
-  in instead.
-- This is a demo only. Do not load real customer data.
-
-## Moving to production
-
-1. Replace SQLite with PostgreSQL: the schema in `server/db.js` maps directly; swap the driver and
-   keep the SQL, or adopt an ORM migration.
-2. Set a strong `JWT_SECRET`, enable HTTPS, and run behind a reverse proxy.
-3. Connect the payment provider and implement its webhook with signature verification before any
-   payment status is trusted.
-4. Connect private object storage and serve documents through short-lived signed URLs.
-5. Connect email/SMS and an MFA provider.
-6. Configure the real carrier adapter and replace the simulated policy, claim and billing records.
-7. Load approved products and pricing before enabling public purchase language.
-8. Have compliance/legal approve every legal page, disclosure and licensing statement.
+1. Push this repository to GitHub.
+2. Create a Blueprint from `render.yaml` or keep the existing service. Build command:
+   `npm ci --include=dev && npm run build`; start command: `npm start`; health check: `/api/health`.
+3. Add the secret env vars listed above in the Render dashboard.
+4. Point `vitalcareh.com` at the Render service and wait for the TLS certificate.
+5. Add the Stripe webhook endpoint and verify the sending domain in Resend.
+6. Sign in at `/login` with `ADMIN_EMAIL` / `ADMIN_PASSWORD`, then create the customer account flow
+   in a private browser window to check the full sign-up → code → payment → dashboard path.

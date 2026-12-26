@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { db, audit, notify, getSetting, setSetting } from '../db.js';
 import { requireAuth, requirePermission, publicUser, ROLE_LABELS } from '../auth.js';
 import { sendEmail, readOutbox } from '../mailer.js';
+import { integrations } from '../config.js';
 
 const router = Router();
 // Every admin endpoint requires a staff session. Each route adds a permission check.
@@ -50,8 +51,7 @@ router.get('/stats', requirePermission('customers.read'), (req, res) => {
     totals: { totalApplications: r('SELECT COUNT(*) c FROM applications').c, totalClaims: r('SELECT COUNT(*) c FROM claims').c, totalPolicies: r('SELECT COUNT(*) c FROM policies').c },
     note: 'Premium collections are customer premium payments. They are not business revenue.',
     series: { customers: months, premiums: premiumSeries, applications: appSeries, claims: claimSeries },
-    policyDist, statusDist, payStatus,
-    simulated: true
+    policyDist, statusDist, payStatus
   });
 });
 
@@ -167,7 +167,7 @@ router.get('/payments', requirePermission('payments.read'), (req, res) => {
     acc[r.status] = (acc[r.status] || 0) + r.amount;
     return acc;
   }, {});
-  res.json({ payments: rows, totals, provider: 'demo_gateway', simulated: true });
+  res.json({ payments: rows, totals, provider: 'stripe' });
 });
 
 router.post('/payments/:id/adjust', requirePermission('payments.write'), (req, res) => {
@@ -335,17 +335,18 @@ router.get('/staff', requirePermission('staff.read'), (req, res) => {
   res.json({ staff: rows, roles: Object.entries(ROLE_LABELS).filter(([k]) => k !== 'customer').map(([slug, name]) => ({ slug, name })) });
 });
 
-router.post('/staff', requirePermission('staff.read'), (req, res) => {
+router.post('/staff', requirePermission('staff.read'), async (req, res) => {
   const b = req.body || {};
   if (req.user.role !== 'super_admin') return res.status(403).json({ error: 'Only a Super Admin can invite staff.' });
   if (!ROLE_LABELS[b.role] || b.role === 'customer') return res.status(400).json({ error: 'Choose a staff role.' });
   if (db.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').get(b.email || '')) return res.status(409).json({ error: 'That email is already in use.' });
+  if (!b.password || b.password.length < 10) return res.status(400).json({ error: 'Set a temporary password of at least 10 characters.' });
   const info = db.prepare('INSERT INTO users (email, password_hash, role, first_name, last_name, phone, email_verified) VALUES (?,?,?,?,?,?,1)')
-    .run(b.email, bcrypt.hashSync(b.password || 'Demo!2345', 10), b.role, b.firstName || 'New', b.lastName || 'Staff', b.phone || null);
+    .run(b.email, bcrypt.hashSync(b.password, 10), b.role, b.firstName || 'New', b.lastName || 'Staff', b.phone || null);
   db.prepare('INSERT INTO staff (user_id, title, region) VALUES (?,?,?)').run(info.lastInsertRowid, b.title || 'Staff', b.region || 'New York');
-  sendEmail({ to: b.email, subject: 'Your Vital Care Health staff account', body: 'A staff account was created for you. Sign in at /login.' });
+  const sent = await sendEmail({ to: b.email, subject: 'Your Vital Care Health staff account', body: 'A staff account was created for you. Sign in at https://vitalcareh.com/login.' });
   audit(req.user, 'staff.created', 'staff', info.lastInsertRowid, `${b.email} as ${b.role}`, req.ip);
-  res.status(201).json({ ok: true, message: 'Staff member created.', note: 'Email delivery is not configured; the message is saved to the demo outbox.' });
+  res.status(201).json({ ok: true, message: 'Staff member created.', note: sent.delivered === false ? 'The email notification could not be sent right now.' : 'The staff member was notified by email.' });
 });
 
 router.patch('/staff/:id', requirePermission('staff.read'), (req, res) => {
@@ -364,7 +365,7 @@ router.get('/agents', requirePermission('customers.read'), (req, res) => {
   const assigned = db.prepare(`SELECT assigned_staff_id, COUNT(*) c FROM applications WHERE assigned_staff_id IS NOT NULL GROUP BY assigned_staff_id`).all();
   res.json({
     agents: rows.map((a) => ({ ...a, applications: assigned.find((x) => x.assigned_staff_id === a.user_id)?.c || 0 })),
-    note: 'Agent licensing status must be verified by the company. Demo values are not real licences.'
+    note: 'Agent licensing status must be verified by the company before an agent is activated.'
   });
 });
 
@@ -483,8 +484,8 @@ router.get('/reports', requirePermission('reports.read'), (req, res) => {
   res.json({
     generatedAt: new Date().toISOString(),
     series: { customers: mean(customers) }, policies, applications: apps, payments, claims, support, beneficiaries,
-    exports: ['csv', 'excel', 'pdf'],
-    note: 'Excel and PDF exports are not configured. CSV export is available for payments. All figures come from this demo database.'
+    exports: ['csv'],
+    note: 'CSV export is available. Figures come from your live application database.'
   });
 });
 
@@ -519,13 +520,13 @@ router.get('/settings', requirePermission('settings.read'), (req, res) => {
   res.json({
     settings: Object.fromEntries(keys.map((k) => [k, getSetting(k, '')])),
     integrations: {
-      payments: { status: 'pending_configuration', provider: 'Stripe or approved US insurance billing provider', env: 'STRIPE_SECRET_KEY' },
-      email: { status: 'pending_configuration', provider: 'Resend or SendGrid', env: 'EMAIL_API_KEY' },
-      sms: { status: 'pending_configuration', provider: 'Twilio', env: 'TWILIO_AUTH_TOKEN' },
-      storage: { status: 'pending_configuration', provider: 'AWS S3 private bucket', env: 'S3_BUCKET' },
-      esignature: { status: 'pending_configuration', provider: 'DocuSign or Dropbox Sign', env: 'ESIGN_API_KEY' },
-      identity: { status: 'pending_configuration', provider: 'Identity verification provider', env: 'IDENTITY_API_KEY' },
-      carrier: { status: 'pending_configuration', provider: 'Issuing insurer API', env: 'CARRIER_API_KEY' }
+      payments: { status: integrations().payments, provider: 'Stripe', env: 'STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET' },
+      email: { status: integrations().email, provider: 'Resend', env: 'RESEND_API_KEY, EMAIL_FROM' },
+      sms: { status: integrations().sms, provider: 'Twilio', env: 'TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM' },
+      storage: { status: integrations().storage, provider: 'Private object storage', env: 'S3_BUCKET' },
+      esignature: { status: integrations().esignature, provider: 'E-signature provider', env: 'ESIGN_API_KEY' },
+      identity: { status: integrations().identity, provider: 'Identity verification provider', env: 'IDENTITY_API_KEY' },
+      carrier: { status: integrations().carrier, provider: 'Issuing insurer API', env: 'CARRIER_API_KEY' }
     },
     outbox: readOutbox(10)
   });
@@ -549,7 +550,7 @@ router.get('/notifications', (req, res) => {
 router.get('/documents', requirePermission('documents.read'), (req, res) => {
   const rows = db.prepare(`SELECT d.*, u.first_name, u.last_name, p.policy_number FROM documents d
     LEFT JOIN users u ON u.id = d.customer_id LEFT JOIN policies p ON p.id = d.policy_id ORDER BY d.uploaded_at DESC`).all();
-  res.json({ documents: rows, storage: 'pending_configuration' });
+  res.json({ documents: rows, storage: integrations().storage });
 });
 
 export default router;

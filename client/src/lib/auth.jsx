@@ -56,6 +56,16 @@ export function RequireCustomer({ children }) {
   if (loading) return <div className="p-16 text-center text-muted">Loading your account…</div>;
   if (!user) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
   if (user.role !== 'customer') return <Navigate to="/admin/dashboard" replace />;
+  if (!user.hasActivePlan) return <Navigate to="/portal/checkout" replace />;
+  return children;
+}
+
+export function RequireCustomerAccount({ children }) {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+  if (loading) return <div className="p-16 text-center text-muted">Loading your account…</div>;
+  if (!user) return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+  if (user.role !== 'customer') return <Navigate to="/admin/dashboard" replace />;
   return children;
 }
 

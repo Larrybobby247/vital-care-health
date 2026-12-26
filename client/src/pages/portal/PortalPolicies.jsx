@@ -60,7 +60,7 @@ export function PortalPolicies() {
                       <div key={k}><dt className="text-[10.5px] uppercase tracking-wide text-muted font-semibold">{k}</dt><dd className="text-[13px] font-semibold mt-0.5">{v}</dd></div>
                     ))}
                   </dl>
-                  <p className="text-[11px] text-muted mt-2.5">Provider: {p.provider || 'To be confirmed'}</p>
+                  <p className="text-[11px] text-muted mt-2.5">Provider: {p.provider || 'Vital Care Health'}</p>
                 </div>
                 <div className="flex flex-col gap-2 w-full sm:w-auto">
                   <LinkButton to={`/portal/policies/${p.id}`} size="sm">View details <ChevronRight size={14} /></LinkButton>
@@ -70,7 +70,7 @@ export function PortalPolicies() {
           ))}
         </div>
       )}
-      <Disclaimer className="mt-5">Policy status comes from the issuing insurer. Demo records use simulated statuses and are not real insurance contracts.</Disclaimer>
+      <Disclaimer className="mt-5">Policy status comes from the issuing insurer. Changes to beneficiary designations need insurer approval.</Disclaimer>
     </div>
   );
 }
@@ -91,7 +91,7 @@ export function PolicyDetail() {
 
   const download = async (doc) => {
     try { await api.download(`/portal/documents/${doc.id}`, `${doc.title}.txt`); }
-    catch { setNotice('The document is stored in private storage that is not configured in this demo. The placeholder could not be downloaded.'); }
+    catch { setNotice('The document could not be downloaded. Please try again.'); }
   };
 
   const sendRequest = async (e) => {
@@ -112,7 +112,7 @@ export function PolicyDetail() {
   return (
     <div>
       <button onClick={() => navigate('/portal/policies')} className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-muted hover:text-navy mb-3"><ArrowLeft size={14} /> All policies</button>
-      <PageHeader title={`${policy.plan} policy`} sub={`Policy ${policy.policyNumber} · ${policy.provider || 'Provider to be confirmed'}`}
+      <PageHeader title={`${policy.plan} policy`} sub={`Policy ${policy.policyNumber} · ${policy.provider || 'Vital Care Health'}`}
         actions={<>
           <StatusBadge status={policy.status} />
           <Button variant="outline" size="sm" onClick={() => setSupport(true)}><MessageCircle size={14} /> Contact support</Button>
@@ -138,7 +138,7 @@ export function PolicyDetail() {
               <div>
                 <h3 className="font-bold text-[14px] mb-2.5">Policy information</h3>
                 <dl className="space-y-2 text-[13px]">
-                  {[['Policy number', policy.policyNumber], ['Product', policy.plan], ['Insurance provider', policy.provider || 'To be confirmed'],
+                  {[['Policy number', policy.policyNumber], ['Product', policy.plan], ['Insurance provider', policy.provider || 'Vital Care Health'],
                     ['Coverage amount', money(policy.coverageAmount)], ['Premium amount', money2(policy.premiumAmount)], ['Payment frequency', label(policy.paymentFrequency)],
                     ['Effective date', date(policy.effectiveDate)], ['Expiration date', policy.expirationDate ? date(policy.expirationDate) : 'No end date on record'],
                     ['Status', label(policy.status)]].map(([k, v]) => (
@@ -250,7 +250,7 @@ export function PolicyDetail() {
           <Field label="Message" required><Textarea value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} required /></Field>
         </form>
       </Modal>
-      <Disclaimer className="mt-5">Demo policy record. Not a real insurance contract. Status is simulated until an insurer integration is connected.</Disclaimer>
+      <Disclaimer className="mt-5">Your policy record is managed by Vital Care Health and the issuing insurer. Contact support if any detail looks wrong.</Disclaimer>
     </div>
   );
 }

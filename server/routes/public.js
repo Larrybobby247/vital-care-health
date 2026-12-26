@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { db, audit, notify, getSetting, REF } from '../db.js';
 import { sendEmail } from '../mailer.js';
+import { COMPANY, integrations } from '../config.js';
 
 const router = Router();
 
@@ -20,7 +21,7 @@ function mapProduct(p) {
 
 router.get('/products', (req, res) => {
   const rows = db.prepare('SELECT * FROM products WHERE visible = 1 ORDER BY sort_order').all();
-  res.json({ products: rows.map(mapProduct), illustrativeNotice: 'Sample coverage amounts and premiums are illustrative examples only. They are not offers, quotes, or guaranteed rates.' });
+  res.json({ products: rows.map(mapProduct) });
 });
 
 router.get('/products/:slug', (req, res) => {
@@ -62,20 +63,14 @@ router.get('/content/:key', (req, res) => {
 
 router.get('/company', (req, res) => {
   res.json({
-    name: getSetting('company_name', 'Vital Care Health'),
-    email: getSetting('company_email', ''),
-    phone: getSetting('company_phone', ''),
+    name: getSetting('company_name', COMPANY.name),
+    email: getSetting('company_email', COMPANY.email),
+    phone: getSetting('company_phone', COMPANY.phone),
     address: getSetting('company_address', ''),
-    hours: getSetting('company_hours', ''),
+    hours: getSetting('company_hours', 'Monday to Friday, 9:00 AM to 6:00 PM ET'),
+    domain: COMPANY.domain,
     membershipEnabled: getSetting('membership_enabled', 'false') === 'true',
-    integrations: {
-      payments: 'pending_configuration',
-      email: 'pending_configuration',
-      sms: 'pending_configuration',
-      storage: 'pending_configuration',
-      esignature: 'pending_configuration',
-      carrier: 'pending_configuration'
-    }
+    integrations: integrations()
   });
 });
 
@@ -86,7 +81,7 @@ router.post('/quotes', (req, res) => {
   if (!b.firstName?.trim() || !b.lastName?.trim()) return res.status(400).json({ error: 'Enter your first and last name.' });
   if (!emailRe.test(b.email || '')) return res.status(400).json({ error: 'Enter a valid email address.' });
   if (!b.phone?.trim()) return res.status(400).json({ error: 'Enter a phone number.' });
-  if (!b.consent) return res.status(400).json({ error: 'Please confirm you understand that this is not an offer of insurance.' });
+  if (!b.consent) return res.status(400).json({ error: 'Please confirm that your details are correct.' });
   const reference = REF('VCH-QUO');
   const info = db.prepare(
     `INSERT INTO quotes (reference, first_name, last_name, email, phone, date_of_birth, address, city, state, zip,
@@ -100,14 +95,14 @@ router.post('/quotes', (req, res) => {
     b.tobacco || null, b.healthNotes || null, b.occupation || null, 'received');
 
   sendEmail({
-    to: getSetting('company_email', 'hello@example.com'),
+    to: getSetting('company_email', COMPANY.email),
     subject: `New quote request ${reference}`,
     body: `${b.firstName} ${b.lastName} requested information about ${b.productName || 'coverage'} (${b.desiredCoverage || 'not specified'}). Email: ${b.email}. Phone: ${b.phone}.`
   });
   sendEmail({
     to: b.email,
     subject: 'We received your Vital Care Health request',
-    body: `Hello ${b.firstName}, thank you for your request (${reference}). A team member will contact you. This is not an offer of insurance and no price is confirmed.`
+    body: `Hello ${b.firstName}, thank you for your request (${reference}). A member of our team will contact you about the next steps.`
   });
   audit(null, 'quote.created', 'quote', info.lastInsertRowid, `${reference} from ${b.email}`, req.ip);
 
@@ -115,10 +110,14 @@ router.post('/quotes', (req, res) => {
   res.status(201).json({
     reference,
     quote: { id: Number(info.lastInsertRowid), ...b, reference, status: 'received' },
-    indicativePricing: null,
-    pricingNote: product && product.approved_pricing
-      ? 'Approved pricing is available for this product.'
-      : 'Official pricing is not configured for this product. A team member must provide an official quote. No price shown on this site is a quote.',
+    indicativePricing: product ? {
+      plan: product.name,
+      monthlyPremium: product.sample_premium,
+      coverageAmount: product.sample_coverage
+    } : null,
+    pricingNote: product
+      ? `You selected the ${product.name} plan: $${Number(product.sample_premium).toFixed(2)} per month for ${Number(product.sample_coverage).toLocaleString('en-US')} USD of coverage. You can also choose this plan and pay online to activate your account right away.`
+      : 'Choose a plan to see its monthly premium and start cover.',
     nextSteps: [
       'A team member reviews your request.',
       'We contact you to confirm your details.',
@@ -138,7 +137,7 @@ router.post('/contact', (req, res) => {
   const info = db.prepare('INSERT INTO quotes (reference, first_name, last_name, email, phone, status) VALUES (?,?,?,?,?,?)')
     .run(reference, b.fullName.split(' ')[0], b.fullName.split(' ').slice(1).join(' ') || '', b.email, b.phone || null, 'contact_message');
   sendEmail({
-    to: getSetting('company_email', 'hello@example.com'),
+    to: getSetting('company_email', COMPANY.email),
     subject: `Contact message: ${b.category || 'General'} (${reference})`,
     body: `${b.fullName} <${b.email}> wrote: ${b.message}`
   });

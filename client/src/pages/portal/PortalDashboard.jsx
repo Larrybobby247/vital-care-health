@@ -50,7 +50,7 @@ export default function PortalDashboard() {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard icon={ShieldCheck} label="Active policies" value={c.activePolicies} hint={`${data.policies.length} policy records in total`} to="/portal/policies" />
-        <StatCard icon={Wallet} label="Total coverage" value={money(c.totalCoverage)} hint="Across active policies (demo records)" tone="green" />
+        <StatCard icon={Wallet} label="Total coverage" value={money(c.totalCoverage)} hint="Across active policies" tone="green" />
         <StatCard icon={CreditCard} label="Monthly premium" value={money(c.monthlyPremium)} hint={c.autoPay ? 'Automatic payments are on' : 'Automatic payments are off'} to="/portal/payment-methods" />
         <StatCard icon={CalendarClock} label="Next payment" value={c.nextPaymentDate ? date(c.nextPaymentDate, { month: 'short', day: 'numeric' }) : '—'}
           hint={c.nextPaymentAmount ? `${money(c.nextPaymentAmount)} due` : 'No payment scheduled'} to="/portal/payments" />
@@ -124,7 +124,7 @@ export default function PortalDashboard() {
                 <li key={p.id} className="flex items-center justify-between gap-3 py-2.5">
                   <div>
                     <p className="text-[12.5px] font-semibold">{p.description || p.policyNumber}</p>
-                    <p className="text-[11px] text-muted">{date(p.date)} · {p.reference} · <span className="text-amber-700">simulated</span></p>
+                    <p className="text-[11px] text-muted">{date(p.date)} · {p.reference}</p>
                   </div>
                   <div className="text-right shrink-0">
                     <p className="text-[12.5px] font-bold">{money2(p.amount)}</p>
@@ -171,7 +171,7 @@ export default function PortalDashboard() {
       <div className="mt-5 flex items-start gap-2 rounded-xl bg-soft p-3.5">
         <Info size={15} className="text-muted mt-0.5 shrink-0" />
         <p className="text-[11px] text-muted leading-relaxed">
-          This is a demonstration environment. All policies, payments and claims are fictional and marked as simulated. The issuing insurer is the source of truth for policy status, claims and billing. Payment provider, email, SMS and storage integrations are pending configuration.
+          The issuing insurer is the source of truth for policy status, claims and billing. Premium payments are processed by Stripe and verified on our server before they show as paid.
         </p>
       </div>
     </div>

@@ -142,14 +142,14 @@ export function migrate() {
     status TEXT NOT NULL DEFAULT 'pending',
     method_type TEXT, method_label TEXT,
     description TEXT, due_date TEXT, paid_at TEXT,
-    failure_reason TEXT, simulated INTEGER NOT NULL DEFAULT 1,
+    failure_reason TEXT, simulated INTEGER NOT NULL DEFAULT 0,
     receipt_key TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   CREATE TABLE IF NOT EXISTS payment_methods (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     customer_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    provider TEXT DEFAULT 'demo_gateway',
+    provider TEXT DEFAULT 'stripe',
     brand TEXT, last4 TEXT, method_type TEXT DEFAULT 'card',
     exp_month INTEGER, exp_year INTEGER,
     is_default INTEGER DEFAULT 0, autopay INTEGER DEFAULT 0,
@@ -277,8 +277,37 @@ export function migrate() {
   CREATE INDEX IF NOT EXISTS idx_beneficiaries_policy ON beneficiaries(policy_id);
   CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);
   CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+  CREATE TABLE IF NOT EXISTS subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    product_id INTEGER REFERENCES products(id),
+    policy_id INTEGER REFERENCES policies(id),
+    stripe_checkout_session_id TEXT UNIQUE,
+    stripe_customer_id TEXT,
+    stripe_subscription_id TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    current_period_end TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
   CREATE INDEX IF NOT EXISTS idx_documents_customer ON documents(customer_id);
+  CREATE INDEX IF NOT EXISTS idx_subscriptions_customer ON subscriptions(customer_id);
   `);
+  addColumn('users', 'verify_code_hash', 'TEXT');
+  addColumn('users', 'verify_code_expires', 'TEXT');
+  addColumn('users', 'verify_attempts', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn('payments', 'stripe_session_id', 'TEXT');
+  addColumn('policies', 'stripe_subscription_id', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_stripe_session ON payments(stripe_session_id) WHERE stripe_session_id IS NOT NULL');
+}
+
+function addColumn(table, column, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+
+export function hasActivePlan(userId) {
+  return !!db.prepare("SELECT 1 FROM subscriptions WHERE customer_id = ? AND status IN ('active','trialing','past_due') LIMIT 1").get(userId);
 }
 
 export function audit(actor, action, entity, entityId, details = '', ip = '') {

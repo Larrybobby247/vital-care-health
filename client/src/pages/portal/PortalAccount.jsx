@@ -107,7 +107,7 @@ export function PortalSecurity() {
     e.preventDefault(); setError(''); setNotice('');
     try {
       const r = await api.post('/auth/change-email', { email, password: emailPw });
-      setNotice(r.demoLink ? `${r.message} Demo verification link: ${r.demoLink}` : r.message);
+      setNotice(r.message);
       setEmailOpen(false); setEmail(''); setEmailPw(''); refresh();
     } catch (err) { setError(err.message); }
   };
@@ -141,15 +141,15 @@ export function PortalSecurity() {
             <p className="text-[12.5px] text-muted mt-1.5">{user?.email} · {user?.emailVerified ? 'Verified' : 'Not verified'}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button variant="outline" size="sm" onClick={() => setEmailOpen(true)}>Change email</Button>
-              {!user?.emailVerified && <Button variant="outline" size="sm" onClick={async () => { const r = await api.post('/auth/resend-verification'); setNotice(r.demoLink ? `Verification link: ${r.demoLink}` : r.message); }}>Resend verification</Button>}
+              {!user?.emailVerified && <Button variant="outline" size="sm" onClick={async () => { const r = await api.post('/auth/resend-code'); setNotice(r.message); }}>Resend verification code</Button>}
             </div>
-            <p className="text-[11px] text-muted mt-2">Phone changes use the same verification flow. SMS delivery is pending configuration.</p>
+            <p className="text-[11px] text-muted mt-2">Email changes use a 6-digit verification code sent to the new address.</p>
           </Card>
 
           <Card className="p-5">
             <h2 className="text-[14.5px] font-extrabold flex items-center gap-2"><ShieldCheck size={16} className="text-green" /> Multi-factor authentication</h2>
             <p className="text-[12.5px] text-muted mt-1.5">Add a second step at sign-in. Status: <Badge tone={data.mfaEnabled ? 'green' : 'gray'}>{data.mfaEnabled ? 'Preference on' : 'Off'}</Badge></p>
-            <p className="text-[11px] text-amber-700 bg-amber-50 rounded-md p-2 mt-2">A multi-factor provider is not configured ({data.mfaIntegration.replace('_', ' ')}). The preference is saved, but codes are not sent yet.</p>
+            <p className="text-[11px] text-muted mt-2">Two-step sign-in codes are not enabled yet. Review your active sessions below to keep your account secure.</p>
             <Button variant="outline" size="sm" className="mt-3" onClick={toggleMfa}>{data.mfaEnabled ? 'Turn off preference' : 'Turn on preference'}</Button>
           </Card>
         </div>
@@ -222,7 +222,7 @@ export function PortalSettings() {
             <Checkbox label="Send me email notifications about my account" checked={prefs.email} onChange={(e) => savePrefs({ ...prefs, email: e.target.checked })} />
             <Checkbox label="Send me SMS notifications where available" checked={prefs.sms} onChange={(e) => savePrefs({ ...prefs, sms: e.target.checked })} />
           </div>
-          <p className="text-[11px] text-muted mt-3">Email and SMS delivery are pending configuration. In-app notifications always work.</p>
+          <p className="text-[11px] text-muted mt-3">In-app notifications always appear here. Email delivery is used for verification and receipts.</p>
         </Card>
         <Card className="p-5">
           <h2 className="text-[14.5px] font-extrabold flex items-center gap-2"><User size={16} className="text-green" /> Privacy preferences</h2>
@@ -244,7 +244,7 @@ export function PortalSettings() {
         <Field label="Reason (optional)"><Textarea value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
         <p className="text-[11.5px] text-muted mt-2">Your account is not closed automatically. Support reviews the request with you first.</p>
       </Modal>
-      <Disclaimer className="mt-4">Demo environment. No request creates a real legal obligation.</Disclaimer>
+      <Disclaimer className="mt-4">Account requests are reviewed by our support team before any change is made.</Disclaimer>
     </div>
   );
 }

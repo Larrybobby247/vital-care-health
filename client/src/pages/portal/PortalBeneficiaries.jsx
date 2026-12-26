@@ -146,7 +146,7 @@ export default function PortalBeneficiaries() {
           <div className="flex gap-2 rounded-lg bg-soft p-2.5 text-[11.5px] text-muted"><Info size={14} className="shrink-0 mt-0.5" /> The insurer may ask for identification or a signed form before it records a change.</div>
         </form>
       </Modal>
-      <Disclaimer className="mt-4">Beneficiary rules depend on the insurer and applicable state law. Demo data is fictional.</Disclaimer>
+      <Disclaimer className="mt-4">Beneficiary rules depend on the insurer and applicable state law. The insurer confirms every beneficiary change.</Disclaimer>
     </div>
   );
 }

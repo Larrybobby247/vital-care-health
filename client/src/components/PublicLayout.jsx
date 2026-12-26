@@ -25,7 +25,7 @@ export default function PublicLayout() {
     window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
   }, [location.pathname]);
 
-  const portalLink = user ? (user.role === 'customer' ? '/portal/dashboard' : '/admin/dashboard') : '/login';
+  const portalLink = user ? (user.role === 'customer' ? (user.hasActivePlan ? '/portal/dashboard' : '/portal/checkout') : '/admin/dashboard') : '/login';
 
   return (
     <div className="min-h-screen flex flex-col bg-white">
@@ -45,7 +45,7 @@ export default function PublicLayout() {
             <Link to={portalLink} className="text-[13px] font-semibold text-navy px-2.5 py-2 hover:bg-navy-50 rounded-lg whitespace-nowrap">
               {user ? 'My Account' : 'Customer Login'}
             </Link>
-            <Link to="/get-a-quote"><Button size="md">Get Started <ArrowRight size={15} /></Button></Link>
+            <Link to="/plans"><Button size="md">Get Started <ArrowRight size={15} /></Button></Link>
           </div>
           <button className="xl:hidden ml-auto p-2 rounded-lg hover:bg-navy-50" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls="mobile-nav" aria-label="Toggle navigation">
             {open ? <X size={22} /> : <Menu size={22} />}
@@ -60,7 +60,7 @@ export default function PublicLayout() {
               ))}
               <Link to={portalLink} className="py-3 border-b border-line/70 text-[15px] font-medium text-ink">{user ? 'My Account' : 'Customer Login'}</Link>
             </nav>
-            <Link to="/get-a-quote" className="block mt-4"><Button className="w-full" size="lg">Get Started</Button></Link>
+            <Link to="/plans" className="block mt-4"><Button className="w-full" size="lg">Get Started</Button></Link>
             <p className="mt-3 text-center text-xs text-muted">Not sure yet? <Link to="/plans" className="text-green-dark font-semibold underline underline-offset-2">Explore plans</Link></p>
           </div>
         )}
@@ -76,7 +76,7 @@ export default function PublicLayout() {
               Vital Care Health helps individuals and families understand life insurance and manage their protection online, with clear information and careful support.
             </p>
             <p className="mt-4 inline-flex items-center gap-2 text-[11.5px] text-white/50 border border-white/15 rounded-lg px-2.5 py-1.5">
-              <ShieldCheck size={13} /> Business, licensing and carrier details to be confirmed
+              <ShieldCheck size={13} /> Secure payments by Stripe · vitalcareh.com
             </p>
           </div>
           <div>
@@ -93,16 +93,16 @@ export default function PublicLayout() {
               {['basic', 'bronze', 'silver', 'gold', 'platinum'].map((s) => (
                 <li key={s}><Link className="hover:text-white capitalize" to={`/plans/${s}`}>{s} plan</Link></li>
               ))}
-              <li><Link className="hover:text-white" to="/get-a-quote">Request information</Link></li>
+              <li><Link className="hover:text-white" to="/register">Get started</Link></li>
               <li><Link className="hover:text-white" to="/login">Customer portal</Link></li>
             </ul>
           </div>
           <div>
             <p className="font-display font-bold text-white text-sm mb-3">Contact</p>
             <ul className="space-y-2.5 text-[13.5px]">
-              <li className="flex items-start gap-2"><Mail size={15} className="mt-0.5 text-green-300" /> hello@vitalcare.example <span className="text-white/40">(placeholder)</span></li>
-              <li className="flex items-start gap-2"><Phone size={15} className="mt-0.5 text-green-300" /> (555) 010-0140 <span className="text-white/40">(placeholder)</span></li>
-              <li className="flex items-start gap-2"><MapPin size={15} className="mt-0.5 text-green-300" /> New York, NY — full address to be confirmed</li>
+              <li className="flex items-start gap-2"><Mail size={15} className="mt-0.5 text-green-300" /> <a href="mailto:info@vitalcareh.com" className="hover:text-white">info@vitalcareh.com</a></li>
+              <li className="flex items-start gap-2"><Phone size={15} className="mt-0.5 text-green-300" /> <a href="tel:+16402795573" className="hover:text-white">+1 (640) 279-5573</a></li>
+              <li className="flex items-start gap-2"><MapPin size={15} className="mt-0.5 text-green-300" /> New York, NY, United States</li>
               <li className="flex items-start gap-2"><Clock size={15} className="mt-0.5 text-green-300" /> Mon–Fri, 9:00 AM–6:00 PM ET</li>
             </ul>
           </div>
@@ -110,7 +110,7 @@ export default function PublicLayout() {
         <div className="border-t border-white/10">
           <div className="container-page py-6">
             <Disclaimer className="!text-white/50 max-w-4xl">
-              Important: the Basic, Bronze, Silver, Gold and Platinum plans shown on this website come from a sample benefits guide. Coverage amounts and monthly premiums are illustrative examples only. They are not offers, guaranteed premiums, or approved products. Vital Care Health does not claim to be an insurance carrier, agency, or brokerage. No carrier partnership, licence number, or regulatory approval is claimed. Only the issuing insurer can approve coverage and claims. Compliance and legal review are required before production use.
+              The Basic, Bronze, Silver, Gold and Platinum plans show their coverage amounts and monthly premiums. Final eligibility, policy issue and claim decisions are made by the issuing insurer. Vital Care Health does not guarantee approval, coverage, or claim payments.
             </Disclaimer>
             <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-[12.5px] text-white/60">
               <Link to="/privacy-policy" className="hover:text-white">Privacy Policy</Link>

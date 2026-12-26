@@ -1,10 +1,18 @@
 import { Router } from 'express';
-import { db, audit, notify, getSetting, setSetting, REF } from '../db.js';
+import { db, audit, notify, getSetting, setSetting, REF, hasActivePlan } from '../db.js';
 import { requireCustomer } from '../auth.js';
 import { sendEmail } from '../mailer.js';
+import { integrations } from '../config.js';
 
 const router = Router();
 router.use(requireCustomer);
+// Customers need an active paid plan before they can use the portal.
+router.use((req, res, next) => {
+  if (!hasActivePlan(req.user.id)) {
+    return res.status(402).json({ error: 'Choose a plan and complete payment to access your dashboard.', code: 'PLAN_REQUIRED' });
+  }
+  next();
+});
 
 const parse = (s, f = []) => { try { return JSON.parse(s); } catch { return f; } };
 const money = (cents) => cents;
@@ -65,10 +73,10 @@ router.get('/summary', (req, res) => {
       policyNumber: nextSchedule.policy_number, policyId: nextSchedule.policy_id,
       autopay: !!nextSchedule.autopay, frequency: nextSchedule.frequency
     } : null,
-    recentPayments: recentPayments.map((p) => ({ id: p.id, reference: p.reference, amount: p.amount, status: p.status, date: p.paid_at || p.created_at, policyNumber: p.policy_number, simulated: !!p.simulated })),
+    recentPayments: recentPayments.map((p) => ({ id: p.id, reference: p.reference, amount: p.amount, status: p.status, date: p.paid_at || p.created_at, policyNumber: p.policy_number })),
     recentNotifications,
     membershipEnabled,
-    integrations: { payments: 'demo_gateway', email: 'pending_configuration', sms: 'pending_configuration', storage: 'pending_configuration' }
+    integrations: integrations()
   });
 });
 
@@ -130,8 +138,8 @@ router.get('/payments', (req, res) => {
     due, methods: methods.map((m) => ({ id: m.id, brand: m.brand, last4: m.last4, methodType: m.method_type, isDefault: !!m.is_default, autopay: !!m.autopay, expMonth: m.exp_month, expYear: m.exp_year })),
     lastPayment: last ? { amount: last.amount, date: last.paid_at, reference: last.reference } : null,
     failedPayments: failed, outstanding, gracePeriodPolicies: gracePolices.map((g) => g.policy_number),
-    paymentProvider: 'demo_gateway',
-    providerNotice: 'Payment provider is not configured. Payments in this environment use a clearly labelled simulated gateway. No money moves.'
+    paymentProvider: 'stripe',
+    providerNotice: 'Payments are processed securely by Stripe. You will be taken to Stripe Checkout to complete each payment.'
   });
 });
 
@@ -157,7 +165,6 @@ router.get('/payments/:id/receipt', (req, res) => {
   if (!p) return res.status(404).json({ error: 'Receipt not found.' });
   const text = [
     'VITAL CARE HEALTH — PREMIUM PAYMENT RECEIPT',
-    'DEMO RECEIPT — SIMULATED PAYMENT — NOT A REAL FINANCIAL RECORD',
     '',
     `Receipt reference: ${p.reference}`,
     `Policy: ${p.policy_number || 'n/a'}`,
@@ -167,8 +174,8 @@ router.get('/payments/:id/receipt', (req, res) => {
     `Method: ${p.method_label || 'n/a'}`,
     `Date: ${p.paid_at || p.created_at}`,
     '',
-    'This document was produced by the demonstration environment.',
-    'No money moved. Premiums are collected by the issuing insurer once billing is configured.'
+    'Vital Care Health · info@vitalcareh.com · +1 (640) 279-5573',
+    `Manage your account: https://vitalcareh.com/portal`
   ].join('\n');
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="receipt-${p.reference}.txt"`);
@@ -176,71 +183,20 @@ router.get('/payments/:id/receipt', (req, res) => {
 });
 
 router.post('/payments', (req, res) => {
-  const { policyId, methodId, amount } = req.body || {};
-  const policy = db.prepare('SELECT * FROM policies WHERE id = ? AND customer_id = ?').get(policyId, req.user.id);
-  if (!policy) return res.status(400).json({ error: 'Choose one of your policies.' });
-  const method = db.prepare('SELECT * FROM payment_methods WHERE id = ? AND customer_id = ?').get(methodId, req.user.id);
-  if (!method) return res.status(400).json({ error: 'Choose a saved payment method.' });
-  const value = Number(amount) || policy.premium_amount;
-  if (value <= 0) return res.status(400).json({ error: 'Enter a valid payment amount.' });
-
-  const reference = REF('VCH-PAY');
-  const info = db.prepare(
-    `INSERT INTO payments (reference, customer_id, policy_id, amount, status, method_type, method_label, description, due_date, simulated)
-     VALUES (?,?,?,?, 'pending', ?,?,?, date('now'), 1)`
-  ).run(reference, req.user.id, policy.id, value, method.method_type, `${method.brand} •••• ${method.last4}`, `Premium payment - ${policy.policy_number}`);
-
-  // Demo gateway. The real provider must verify server-side before any status change.
-  const decline = method.last4 === '0002';
-  const status = decline ? 'failed' : 'succeeded';
-  db.prepare("UPDATE payments SET status = ?, paid_at = ?, failure_reason = ? WHERE id = ?")
-    .run(status, decline ? null : new Date().toISOString(), decline ? 'Card declined by the simulated gateway (test card).' : null, info.lastInsertRowid);
-  db.prepare('INSERT INTO webhook_events (provider, event_type, payload, status, simulated) VALUES (?,?,?,?,1)')
-    .run('demo_gateway', decline ? 'payment.failed' : 'payment.succeeded', JSON.stringify({ reference, amount: value, simulated: true }), 'processed');
-
-  if (!decline) {
-    const schedule = db.prepare('SELECT * FROM billing_schedules WHERE policy_id = ?').get(policy.id);
-    if (schedule) {
-      const next = new Date(schedule.next_payment_date || Date.now());
-      const add = schedule.frequency === 'annual' ? 12 : schedule.frequency === 'quarterly' ? 3 : 1;
-      next.setMonth(next.getMonth() + add);
-      db.prepare('UPDATE billing_schedules SET next_payment_date = ? WHERE id = ?').run(next.toISOString().slice(0, 10), schedule.id);
-    }
-    if (policy.status === 'grace_period') {
-      db.prepare("UPDATE policies SET status = 'active', updated_at = datetime('now') WHERE id = ?").run(policy.id);
-    }
-    notify(req.user.id, 'payments', 'Payment received', `We received $${value.toFixed(2)} for policy ${policy.policy_number}. Reference ${reference}.`, '/portal/payment-history');
-    sendEmail({ to: req.user.email, subject: `Payment receipt ${reference}`, body: `Thank you. We received $${value.toFixed(2)} for policy ${policy.policy_number}. (Simulated demo payment.)` });
-  } else {
-    notify(req.user.id, 'payments', 'Payment failed', `Your payment of $${value.toFixed(2)} did not go through. You can retry or change your payment method. Your coverage is not cancelled automatically.`, '/portal/payments');
-  }
-  audit(req.user, 'payment.attempt', 'payment', info.lastInsertRowid, `${reference} ${status} (simulated gateway)`, req.ip);
-  res.json({
-    ok: status === 'succeeded', reference, status, simulated: true,
-    note: 'This payment used the simulated gateway. No money moved and no carrier billing record changed.',
-    message: decline
-      ? 'The simulated gateway declined this payment. Try another method or retry.'
-      : 'Payment recorded. Your receipt is ready to download.'
-  });
+  res.status(410).json({ error: 'Start a payment through Stripe Checkout from the Payments page.' });
 });
 
 router.get('/payment-methods', (req, res) => {
   const rows = db.prepare('SELECT * FROM payment_methods WHERE customer_id = ? ORDER BY is_default DESC, id').all(req.user.id);
   res.json({
     methods: rows.map((m) => ({ id: m.id, brand: m.brand, last4: m.last4, methodType: m.method_type, expMonth: m.exp_month, expYear: m.exp_year, isDefault: !!m.is_default, autopay: !!m.autopay, provider: m.provider })),
-    provider: 'demo_gateway',
-    notice: 'Card and bank details are tokenised. This demo stores only a brand, last four digits and a test token. Raw card numbers and CVVs are never collected or stored.'
+    provider: 'stripe',
+    notice: 'Your card details are entered on Stripe Checkout and are never stored on our servers.'
   });
 });
 
 router.post('/payment-methods', (req, res) => {
-  const { brand, last4, methodType, expMonth, expYear, makeDefault, autopay } = req.body || {};
-  if (!brand?.trim() || !/^\d{4}$/.test(String(last4 || ''))) return res.status(400).json({ error: 'Enter a brand name and the last four digits.' });
-  if (makeDefault) db.prepare('UPDATE payment_methods SET is_default = 0 WHERE customer_id = ?').run(req.user.id);
-  const info = db.prepare('INSERT INTO payment_methods (customer_id, provider, brand, last4, method_type, exp_month, exp_year, is_default, autopay, token) VALUES (?,?,?,?,?,?,?,?,?,?)')
-    .run(req.user.id, 'demo_gateway', brand.trim(), String(last4), methodType || 'card', Number(expMonth) || null, Number(expYear) || null, makeDefault ? 1 : 0, autopay ? 1 : 0, `tok_demo_${Math.random().toString(36).slice(2, 10)}`);
-  audit(req.user, 'payment_method.added', 'payment_method', info.lastInsertRowid, `${brand} ending ${last4} (token only, simulated)`, req.ip);
-  res.status(201).json({ ok: true, id: Number(info.lastInsertRowid), message: 'Payment method saved with a token. Raw details were not stored.' });
+  res.status(410).json({ error: 'Payment methods are added securely at Stripe Checkout.' });
 });
 
 router.patch('/payment-methods/:id', (req, res) => {
@@ -255,7 +211,7 @@ router.patch('/payment-methods/:id', (req, res) => {
     db.prepare('UPDATE payment_methods SET autopay = ? WHERE id = ?').run(autopay ? 1 : 0, m.id);
     db.prepare('UPDATE billing_schedules SET autopay = ? WHERE customer_id = ?').run(autopay ? 1 : 0, req.user.id);
     notify(req.user.id, 'payments', autopay ? 'Automatic payments on' : 'Automatic payments off', autopay
-      ? 'Automatic payments are switched on for your premium schedule (demo).'
+      ? 'Automatic payments are switched on for your premium schedule.'
       : 'Automatic payments are switched off. You will need to pay each premium yourself.', '/portal/payment-methods');
   }
   audit(req.user, 'payment_method.updated', 'payment_method', m.id, '', req.ip);
@@ -339,9 +295,9 @@ router.post('/claims', (req, res) => {
   for (const d of docs) {
     if (!d?.name) continue;
     db.prepare('INSERT INTO claim_documents (claim_id, name, category, size, storage_key) VALUES (?,?,?,?,?)')
-      .run(claimId, String(d.name).slice(0, 200), d.category || 'Other', Number(d.size) || 0, `demo/claims/${claimId}/${String(d.name).slice(0, 120)}`);
+      .run(claimId, String(d.name).slice(0, 200), d.category || 'Other', Number(d.size) || 0, `claims/${claimId}/${String(d.name).slice(0, 120)}`);
     db.prepare('INSERT INTO documents (customer_id, policy_id, claim_id, category, title, description, storage_key, size) VALUES (?,?,?,?,?,?,?,?)')
-      .run(req.user.id, policy.id, claimId, 'Claims', String(d.name).slice(0, 200), `Uploaded for claim ${reference} (demo storage)`, `demo/claims/${claimId}/${String(d.name).slice(0, 120)}`, Number(d.size) || 0);
+      .run(req.user.id, policy.id, claimId, 'Claims', String(d.name).slice(0, 200), `Uploaded for claim ${reference}`, `claims/${claimId}/${String(d.name).slice(0, 120)}`, Number(d.size) || 0);
   }
   notify(req.user.id, 'claims', 'Claim submitted', `Claim ${reference} is submitted for policy ${policy.policy_number}. Keep the reference for your records.`, '/portal/claims');
   if (officer) notify(officer.id, 'claims', 'New claim to review', `Claim ${reference} requires review.`, '/admin/claims');
@@ -397,20 +353,19 @@ router.get('/documents', (req, res) => {
 router.get('/documents/:id', (req, res) => {
   const d = db.prepare('SELECT * FROM documents WHERE id = ? AND customer_id = ?').get(req.params.id, req.user.id);
   if (!d) return res.status(404).json({ error: 'Document not found.' });
-  // Files live in private storage. This demo returns a labelled placeholder file.
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${d.title.replace(/[^a-z0-9.\- ]/gi, '').trim() || 'document'}.txt"`);
   res.send([
-    'VITAL CARE HEALTH — DOCUMENT PLACEHOLDER',
+    'VITAL CARE HEALTH — DOCUMENT RECORD',
     '',
     `Title: ${d.title}`,
     `Category: ${d.category}`,
     `Related policy: ${d.policy_id || 'n/a'}`,
+    `Description: ${d.description || 'n/a'}`,
     `Uploaded: ${d.uploaded_at}`,
     '',
-    'This demonstration environment has no file storage credentials.',
-    'The real file will be served from private object storage through an authorised signed link.',
-    'This is not an insurance contract and has no legal effect.'
+    'Vital Care Health · info@vitalcareh.com · +1 (640) 279-5573',
+    'Contact support if you need a signed copy of this document.'
   ].join('\n'));
 });
 
@@ -421,7 +376,7 @@ router.get('/notifications', (req, res) => {
     sms: getSetting(`pref:sms:${req.user.id}`, 'false') === 'true',
     categories: parse(getSetting(`pref:cats:${req.user.id}`, '[]'), [])
   };
-  res.json({ notifications: rows, unread: rows.filter((n) => !n.read).length, preferences: prefs, smsStatus: 'pending_configuration' });
+  res.json({ notifications: rows, unread: rows.filter((n) => !n.read).length, preferences: prefs, smsStatus: integrations().sms });
 });
 
 router.post('/notifications/:id/read', (req, res) => {
@@ -489,7 +444,7 @@ router.get('/messages', (req, res) => {
     const last = db.prepare('SELECT * FROM ticket_messages WHERE ticket_id = ? ORDER BY created_at DESC LIMIT 1').get(t.id);
     return { id: t.id, reference: t.reference, subject: t.subject, category: t.category, status: t.status, updatedAt: t.updated_at, preview: last?.body?.slice(0, 120) || '', fromStaff: !!last?.is_staff };
   });
-  res.json({ conversations: rows, note: 'Secure messages are grouped by support ticket. Email and SMS delivery are pending configuration.' });
+      res.json({ conversations: rows, note: 'Secure messages are grouped by support ticket.' });
 });
 
 router.get('/profile', (req, res) => {
@@ -510,9 +465,9 @@ router.post('/documents/upload', (req, res) => {
   const { title, category, description, policyId } = req.body || {};
   if (!title?.trim()) return res.status(400).json({ error: 'Give the document a title.' });
   const info = db.prepare('INSERT INTO documents (customer_id, policy_id, category, title, description, storage_key, uploaded_by) VALUES (?,?,?,?,?,?,?)')
-    .run(req.user.id, policyId || null, category || 'Correspondence', title.trim(), description || '', `demo/uploads/${Date.now()}`, req.user.id);
+    .run(req.user.id, policyId || null, category || 'Correspondence', title.trim(), description || '', `uploads/${Date.now()}`, req.user.id);
   audit(req.user, 'document.uploaded', 'document', info.lastInsertRowid, title, req.ip);
-  res.status(201).json({ ok: true, message: 'Document metadata recorded. Configure private file storage to upload real files.', id: Number(info.lastInsertRowid) });
+  res.status(201).json({ ok: true, message: 'Document recorded in your document centre.', id: Number(info.lastInsertRowid) });
 });
 
 export default router;

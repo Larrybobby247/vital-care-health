@@ -1,6 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Link } from 'react-router-dom';
-import { AuthProvider, RequireCustomer, RequireStaff, RequireAgent } from './lib/auth.jsx';
+import { AuthProvider, RequireCustomer, RequireCustomerAccount, RequireStaff, RequireAgent } from './lib/auth.jsx';
 import PublicLayout from './components/PublicLayout.jsx';
 import DashLayout from './components/DashLayout.jsx';
 import Home from './pages/Home.jsx';
@@ -10,6 +10,7 @@ import { ResourcesPage, ResourceDetail } from './pages/Resources.jsx';
 import { Login, Register, ForgotPassword, ResetPassword, VerifyEmail } from './pages/AuthPages.jsx';
 import Quote from './pages/Quote.jsx';
 import PortalDashboard from './pages/portal/PortalDashboard.jsx';
+import { PlanCheckout, PlanCheckoutSuccess } from './pages/portal/PortalCheckout.jsx';
 import { PortalPolicies, PolicyDetail, PortalApplications } from './pages/portal/PortalPolicies.jsx';
 import { PortalPayments, PortalPaymentHistory, PortalPaymentMethods } from './pages/portal/PortalPayments.jsx';
 import PortalBeneficiaries from './pages/portal/PortalBeneficiaries.jsx';
@@ -69,6 +70,10 @@ export default function App() {
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/verify-email" element={<VerifyEmail />} />
+
+          {/* Plan checkout (before dashboard access) */}
+          <Route path="/portal/checkout" element={<RequireCustomerAccount><PlanCheckout /></RequireCustomerAccount>} />
+          <Route path="/portal/checkout/success" element={<RequireCustomerAccount><PlanCheckoutSuccess /></RequireCustomerAccount>} />
 
           {/* Customer portal */}
           <Route path="/portal" element={<RequireCustomer><DashLayout variant="portal" /></RequireCustomer>}>

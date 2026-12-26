@@ -1,5 +1,5 @@
 import jwt from 'jsonwebtoken';
-import { db } from './db.js';
+import { db, hasActivePlan } from './db.js';
 
 const SECRET = process.env.JWT_SECRET || 'dev-only-secret-change-me';
 export const COOKIE = 'vc_session';
@@ -118,6 +118,7 @@ export function publicUser(u) {
     id: u.id, email: u.email, role: u.role, roleLabel: ROLE_LABELS[u.role] || u.role,
     firstName: u.first_name, lastName: u.last_name, phone: u.phone,
     emailVerified: !!u.email_verified,
+    hasActivePlan: u.role === 'customer' ? hasActivePlan(u.id) : true,
     permissions: permissionsFor(u.role)
   };
 }

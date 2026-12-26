@@ -8,9 +8,9 @@ import { Button, LinkButton, SectionHeading, Card, Disclaimer, Badge, Accordion,
 import { api, money, date } from '../lib/api.js';
 
 const STEPS = [
-  ['Explore available coverage', 'Compare the sample levels and the benefits each one describes.'],
-  ['Request information or a quote', 'Tell us what you need. We contact you to confirm the details.'],
-  ['Complete an application', 'Answer the questions the insurer requires, in a guided form.'],
+  ['Explore available coverage', 'Compare the plans and the benefits each one describes.'],
+  ['Choose a plan and create an account', 'Pick your plan, create your account and verify your email.'],
+  ['Pay your first premium securely', 'Pay online with Stripe. Your plan activates as soon as payment is confirmed.'],
   ['Complete underwriting', 'The insurer reviews your information and decides.'],
   ['Receive a decision', 'The insurer’s decision is recorded and explained to you.'],
   ['Accept approved coverage', 'Review the approved terms before anything starts.'],
@@ -20,7 +20,7 @@ const STEPS = [
 const FEATURES = [
   { icon: HeartHandshake, title: 'Family financial protection', text: 'Help your loved ones manage household costs when your income is no longer there.' },
   { icon: Users, title: 'Beneficiary support', text: 'Name the people who matter and keep their details current with a tracked change process.' },
-  { icon: ShieldCheck, title: 'Flexible coverage options', text: 'Compare sample coverage levels and choose a direction to discuss with our team.' },
+  { icon: ShieldCheck, title: 'Flexible coverage options', text: 'Compare coverage levels and monthly premiums to find the plan that fits your family.' },
   { icon: FileText, title: 'Digital policy documents', text: 'Find policy records, statements and correspondence in one secure place.' },
   { icon: CreditCard, title: 'Payment management', text: 'See what is due, pay premiums and control automatic payments in your portal.' },
   { icon: HeadphonesIcon, title: 'Accessible customer support', text: 'Send a message, track your ticket, and read replies in your account.' }
@@ -57,7 +57,7 @@ export default function Home() {
             </p>
             <div className="mt-7 flex flex-wrap gap-3">
               <LinkButton to="/plans" size="lg">Explore Plans <ArrowRight size={16} /></LinkButton>
-              <LinkButton to="/get-a-quote" variant="outline" size="lg">Get a Quote</LinkButton>
+              <LinkButton to="/register" variant="outline" size="lg">Get Started</LinkButton>
             </div>
             <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-2 text-[12.5px] text-muted">
               <span className="inline-flex items-center gap-1.5"><CheckCircle2 size={14} className="text-green" /> Clear, plain-language information</span>
@@ -76,8 +76,8 @@ export default function Home() {
             <div className="absolute -bottom-5 left-4 sm:left-6 right-4 sm:right-auto sm:max-w-[290px] rounded-2xl bg-white p-3.5 shadow-xl border border-line flex items-center gap-3">
               <span className="size-10 shrink-0 rounded-xl bg-green-50 text-green-dark grid place-items-center"><ShieldCheck size={19} /></span>
               <div>
-                <p className="text-[12.5px] font-bold text-navy">Illustrative coverage from $100,000</p>
-                <p className="text-[11px] text-muted">Sample plan · not a quote or guaranteed rate</p>
+                <p className="text-[12.5px] font-bold text-navy">Coverage from $100,000</p>
+                <p className="text-[11px] text-muted">Plans from $50 per month</p>
               </div>
             </div>
           </div>
@@ -88,9 +88,9 @@ export default function Home() {
       <section className="border-y border-line bg-white" aria-label="Trust and company information">
         <div className="container-page py-7 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
           {[
-            { icon: BadgeCheck, title: 'Company credentials', text: 'Licensing and registration details appear here once verified.' },
-            { icon: ShieldCheck, title: 'Insurance carrier details', text: 'Carrier names are added only after an official agreement.' },
-            { icon: Users, title: 'Customer satisfaction', text: 'We publish verified figures only. No invented statistics.' },
+            { icon: BadgeCheck, title: 'Secure payments', text: 'Monthly premiums are processed securely by Stripe.' },
+            { icon: ShieldCheck, title: 'Protected account', text: 'Your details are protected with encrypted sessions and email verification.' },
+            { icon: Users, title: 'Real people, ready to help', text: 'Reach our team at info@vitalcareh.com or +1 (640) 279-5573.' },
             { icon: FileText, title: 'Clear documentation', text: 'Every policy record and statement lives in your account.' }
           ].map((t) => (
             <div key={t.title} className="flex gap-3">
@@ -108,8 +108,8 @@ export default function Home() {
       <section className="py-16 sm:py-20" id="plans">
         <div className="container-page">
           <div className="flex flex-wrap items-end justify-between gap-6">
-            <SectionHeading eyebrow="Coverage levels" title="Five sample plans, one clear starting point"
-              sub="These levels come from our sample benefits guide. Use them to start a conversation — real products, prices and eligibility are set by the issuing insurer." />
+            <SectionHeading eyebrow="Coverage levels" title="Five plans, one clear starting point"
+              sub="Compare coverage amounts and monthly premiums. Choose a plan, create your account, and pay securely online to activate it." />
             <Link to="/plans" className="text-sm font-semibold text-green-dark inline-flex items-center gap-1.5 hover:gap-2.5 transition-all">
               Compare all plans <ArrowRight size={15} />
             </Link>
@@ -131,8 +131,8 @@ export default function Home() {
                     <p className={`text-[11.5px] font-semibold mt-0.5 ${featured ? 'text-green-200' : 'text-green'}`}>{p.positioning}</p>
                     <div className={`mt-4 pb-4 border-b ${featured ? 'border-white/15' : 'border-line'}`}>
                       <p className={`text-[26px] font-extrabold leading-none ${featured ? '!text-white' : 'text-navy'}`}>{money(p.sampleCoverage)}</p>
-                      <p className={`text-[11px] mt-1 ${featured ? 'text-white/60' : 'text-muted'}`}>sample coverage</p>
-                      <p className={`mt-2.5 text-[13px] font-semibold ${featured ? 'text-white' : 'text-ink'}`}>{money(p.samplePremium)}<span className={`font-normal ${featured ? 'text-white/60' : 'text-muted'}`}> / month sample</span></p>
+                      <p className={`text-[11px] mt-1 ${featured ? 'text-white/60' : 'text-muted'}`}>coverage</p>
+                      <p className={`mt-2.5 text-[13px] font-semibold ${featured ? 'text-white' : 'text-ink'}`}>{money(p.samplePremium)}<span className={`font-normal ${featured ? 'text-white/60' : 'text-muted'}`}> / month</span></p>
                     </div>
                     <p className={`text-[12px] leading-relaxed mt-3 flex-1 ${featured ? 'text-white/70' : 'text-muted'}`}>{p.description}</p>
                     <ul className="mt-3 space-y-1.5">
@@ -148,7 +148,7 @@ export default function Home() {
               })}
             </div>
           )}
-          <p className="mt-5 text-[11.5px] text-muted">Illustrative amounts only. Sample premiums are not guaranteed rates and the plans cannot be purchased until approved products are configured.</p>
+          <p className="mt-5 text-[11.5px] text-muted">Final eligibility and policy issue are confirmed by the issuing insurer after underwriting.</p>
         </div>
       </section>
 

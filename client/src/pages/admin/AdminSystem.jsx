@@ -87,7 +87,7 @@ export function AdminSupport() {
               ))}
             </div>
             <Field label="Reply to customer"><Textarea value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Write a clear reply. Do not include sensitive medical or identity details." /></Field>
-            <p className="text-[11px] text-muted">Replies create a customer notification. Email delivery is pending configuration.</p>
+            <p className="text-[11px] text-muted">Replies create a customer notification in the portal.</p>
           </div>
         )}
       </Modal>
@@ -188,7 +188,7 @@ export function AdminSettings() {
             <Field label="Maintenance banner" hint="Leave empty to hide. Shown to staff only."><Input value={form.maintenance_banner} onChange={(e) => setForm({ ...form, maintenance_banner: e.target.value })} /></Field>
             <Checkbox label="Membership subscription billing enabled (separate from premiums)" checked={form.membership_enabled} onChange={(e) => setForm({ ...form, membership_enabled: e.target.checked })} />
             <Button onClick={save} disabled={!can('settings.read')}>Save settings</Button>
-            <p className="text-[11px] text-muted">Contact details are placeholders until the company confirms them.</p>
+            <p className="text-[11px] text-muted">These details are shown on the public website and in customer emails.</p>
           </div>
         </Card>
 
@@ -206,8 +206,8 @@ export function AdminSettings() {
             </ul>
           </Card>
           <Card className="p-5">
-            <h2 className="text-[14.5px] font-extrabold flex items-center gap-2"><Mail size={16} className="text-navy" /> Demo email outbox</h2>
-            <p className="text-[11.5px] text-muted mt-1">Messages the platform would send. A real provider must be configured before launch.</p>
+            <h2 className="text-[14.5px] font-extrabold flex items-center gap-2"><Mail size={16} className="text-navy" /> Recent email activity</h2>
+            <p className="text-[11.5px] text-muted mt-1">The latest emails sent by the platform (verification codes, receipts and notifications).</p>
             {data.outbox.length === 0 ? <p className="text-[12px] text-muted mt-2">No messages yet.</p> : (
               <ul className="mt-3 space-y-2">
                 {data.outbox.map((m, i) => (

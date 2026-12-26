@@ -43,7 +43,7 @@ export function AdminPayments() {
         actions={<Button variant="outline" size="sm" onClick={() => api.download('/admin/payments/export', 'premium-payments.csv')}><Download size={14} /> Export CSV</Button>} />
       {notice && <Alert tone="success" className="mb-3">{notice}</Alert>}
       {error && <Alert tone="danger" className="mb-3">{error}</Alert>}
-      <Alert tone="warn" className="mb-4" title="Simulated gateway">Transactions were created by the demo payment gateway. No money moved and no insurer billing system was contacted.</Alert>
+      <Alert tone="info" className="mb-4" title="Stripe payments">Transactions are recorded from Stripe Checkout after Stripe confirms each payment.</Alert>
       <div className="flex flex-wrap gap-2.5 mb-4">
         <SearchBox value={q} onChange={setQ} placeholder="Search reference, customer or policy" className="w-full sm:w-80" />
         <div className="w-full sm:w-52"><Select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status filter">
@@ -104,7 +104,7 @@ export function AdminReports() {
 
   return (
     <div>
-      <PageHeader title="Reports" sub={`Generated ${dateTime(data.generatedAt)} from the demo database.`} />
+      <PageHeader title="Reports" sub={`Generated ${dateTime(data.generatedAt)} from your application database.`} />
       <Alert tone="info" className="mb-4" title="Export limits">{data.note}</Alert>
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5 mb-4">
         {exportsList.map(([kind, name]) => (
@@ -166,7 +166,7 @@ export function AdminDocuments() {
     <div>
       <PageHeader title="Documents" sub="All customer documents. Storage is private in production." />
       {error && <Alert tone="danger" className="mb-3">{error}</Alert>}
-      <Alert tone="info" className="mb-4" title="Private storage">Object storage is not configured ({data?.storage?.replace('_', ' ') || 'pending'}). Uploads store metadata only. Production requires a private bucket with short-lived signed links.</Alert>
+      <Alert tone="info" className="mb-4" title="Documents">Customer documents are listed here. Documents created in the portal appear in the customer's account.</Alert>
       <SearchBox value={q} onChange={setQ} placeholder="Search document or customer" className="max-w-sm mb-4" />
       <Card className="p-4">
         {!data ? <Skeleton rows={6} /> : (
@@ -202,7 +202,7 @@ export function AdminNotifications() {
           ]} />
         )}
       </Card>
-      <Disclaimer className="mt-4">Email and SMS delivery are pending configuration. Notifications are in-app only.</Disclaimer>
+      <Disclaimer className="mt-4">Notifications are delivered in-app. Transactional emails such as verification codes and receipts are sent through Resend.</Disclaimer>
     </div>
   );
 }
