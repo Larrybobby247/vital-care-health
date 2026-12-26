@@ -76,8 +76,8 @@ export function Field({ label: text, hint, error, required, children, id, classN
 }
 
 const inputCls = 'w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-slate-400 focus:border-green focus:ring-2 focus:ring-green/20 focus:outline-none disabled:bg-slate-50';
-export const Input = (p) => <input className={`${inputCls} ${p.className || ''}`} {...p} />;
-export const Textarea = (p) => <textarea className={`${inputCls} min-h-[110px] ${p.className || ''}`} {...p} />;
+export const Input = ({ className = '', ...p }) => <input className={`${inputCls} ${className}`} {...p} />;
+export const Textarea = ({ className = '', ...p }) => <textarea className={`${inputCls} min-h-[110px] ${className}`} {...p} />;
 export const Select = ({ className = '', children, ...p }) => (
   <div className="relative">
     <select className={`${inputCls} appearance-none pr-9 ${className}`} {...p}>{children}</select>
