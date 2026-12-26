@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import { db, audit, notify, getSetting, setSetting } from '../db.js';
+import { one, many, add, upd, updMany, coll, audit, notify, getSetting, setSetting, ah, nowIso } from '../db.js';
 import { requireAuth, requirePermission, publicUser, ROLE_LABELS } from '../auth.js';
 import { sendEmail, readOutbox } from '../mailer.js';
 import { integrations } from '../config.js';
@@ -20,147 +20,240 @@ function toCsv(rows, columns) {
     ...rows.map((r) => columns.map((c) => csvEscape(typeof c.value === 'function' ? c.value(r) : r[c.value])).join(','))].join('\n');
 }
 
-router.get('/stats', requirePermission('customers.read'), (req, res) => {
-  const { from, to } = req.query;
-  const range = from && to ? ` AND date(created_at) BETWEEN date('${String(from).replace(/'/g, '')}') AND date('${String(to).replace(/'/g, '')}')` : '';
-  const one = (sql, ...args) => db.prepare(sql).get(...args);
-  const totalCustomers = one("SELECT COUNT(*) c FROM users WHERE role = 'customer' AND deleted_at IS NULL").c;
-  const activePolicies = one("SELECT COUNT(*) c FROM policies WHERE status IN ('active','grace_period')").c;
-  const pendingApplications = one("SELECT COUNT(*) c FROM applications WHERE status NOT IN ('approved','declined','withdrawn')").c;
-  const underwriting = one("SELECT COUNT(*) c FROM applications WHERE status = 'underwriting'").c;
-  const premiumCollected = one("SELECT COALESCE(SUM(amount),0) s FROM payments WHERE status = 'succeeded'").s;
-  const outstanding = one("SELECT COALESCE(SUM(amount),0) s FROM payments WHERE status IN ('pending','failed')").s;
-  const failedPayments = one("SELECT COUNT(*) c FROM payments WHERE status = 'failed'").c;
-  const pendingClaims = one("SELECT COUNT(*) c FROM claims WHERE status NOT IN ('paid','denied')").c;
-  const approvedClaims = one("SELECT COUNT(*) c FROM claims WHERE status IN ('approved','payment_processing','paid')").c;
-  const openTickets = one("SELECT COUNT(*) c FROM support_tickets WHERE status NOT IN ('resolved','closed')").c;
-  const quotes = one("SELECT COUNT(*) c FROM quotes WHERE status = 'received'").c;
+/** Aggregate count grouped by a field. Returns [{<field>: value, c: n}] */
+async function groupCounts(name, field, match = {}) {
+  const rows = await coll(name).aggregate([
+    { $match: match },
+    { $group: { _id: `$${field}`, c: { $sum: 1 } } }
+  ]).toArray();
+  return rows.map((r) => ({ [field]: r._id, c: r.c }));
+}
 
-  const months = db.prepare(`SELECT substr(created_at,1,7) m, COUNT(*) c FROM users WHERE role='customer' GROUP BY m ORDER BY m`).all();
-  const premiumSeries = db.prepare(`SELECT substr(COALESCE(paid_at, created_at),1,7) m, SUM(CASE WHEN status='succeeded' THEN amount ELSE 0 END) s, COUNT(CASE WHEN status='failed' THEN 1 END) f
-    FROM payments GROUP BY m ORDER BY m`).all();
-  const appSeries = db.prepare(`SELECT substr(submitted_at,1,7) m, COUNT(*) c FROM applications GROUP BY m ORDER BY m`).all();
-  const claimSeries = db.prepare(`SELECT substr(created_at,1,7) m, COUNT(*) c FROM claims GROUP BY m ORDER BY m`).all();
-  const policyDist = db.prepare(`SELECT pr.name name, COUNT(*) c FROM policies p JOIN products pr ON pr.id = p.product_id GROUP BY pr.name`).all();
-  const statusDist = db.prepare('SELECT status, COUNT(*) c FROM policies GROUP BY status').all();
-  const payStatus = db.prepare('SELECT status, COUNT(*) c FROM payments GROUP BY status').all();
+/** Group by year-month prefix of a date field (ISO strings). */
+async function monthCounts(name, field, match = {}) {
+  const rows = await coll(name).aggregate([
+    { $match: match },
+    { $group: { _id: { $substrCP: [`$${field}`, 0, 7] }, c: { $sum: 1 } } },
+    { $sort: { _id: 1 } }
+  ]).toArray();
+  return rows.map((r) => ({ m: r._id, c: r.c }));
+}
 
-  const r = (sql) => db.prepare(sql).get();
+async function maps(name, ids, projection) {
+  const uniq = [...new Set(ids.filter((v) => v !== null && v !== undefined))];
+  if (!uniq.length) return new Map();
+  const rows = await many(name, { id: { $in: uniq } }, projection ? { projection } : {});
+  return new Map(rows.map((r) => [r.id, r]));
+}
+
+const sumAmount = async (filter) => {
+  const rows = await coll('payments').aggregate([
+    { $match: filter },
+    { $group: { _id: null, s: { $sum: '$amount' } } }
+  ]).toArray();
+  return rows[0]?.s || 0;
+};
+
+router.get('/stats', requirePermission('customers.read'), ah(async (req, res) => {
+  const [
+    totalCustomers, activePolicies, pendingApplications, underwriting, premiumCollected, outstanding,
+    failedPayments, pendingClaims, approvedClaims, openTickets, quotes,
+    months, appSeries, claimSeries, policyDistRaw, statusDist, payStatus
+  ] = await Promise.all([
+    coll('users').countDocuments({ role: 'customer', deleted_at: null }),
+    coll('policies').countDocuments({ status: { $in: ['active', 'grace_period'] } }),
+    coll('applications').countDocuments({ status: { $nin: ['approved', 'declined', 'withdrawn'] } }),
+    coll('applications').countDocuments({ status: 'underwriting' }),
+    sumAmount({ status: 'succeeded' }),
+    sumAmount({ status: { $in: ['pending', 'failed'] } }),
+    coll('payments').countDocuments({ status: 'failed' }),
+    coll('claims').countDocuments({ status: { $nin: ['paid', 'denied'] } }),
+    coll('claims').countDocuments({ status: { $in: ['approved', 'payment_processing', 'paid'] } }),
+    coll('support_tickets').countDocuments({ status: { $nin: ['resolved', 'closed'] } }),
+    coll('quotes').countDocuments({ status: 'received' }),
+    monthCounts('users', 'created_at', { role: 'customer' }),
+    monthCounts('applications', 'submitted_at'),
+    monthCounts('claims', 'created_at'),
+    coll('policies').aggregate([
+      { $lookup: { from: 'products', localField: 'product_id', foreignField: 'id', as: 'pr' } },
+      { $unwind: { path: '$pr', preserveNullAndEmptyArrays: true } },
+      { $group: { _id: '$pr.name', c: { $sum: 1 } } }
+    ]).toArray(),
+    groupCounts('policies', 'status'),
+    groupCounts('payments', 'status')
+  ]);
+
+  const premiumRaw = await coll('payments').aggregate([
+    { $project: { m: { $substrCP: [{ $ifNull: ['$paid_at', '$created_at'] }, 0, 7] }, amount: 1, status: 1 } },
+    { $group: {
+      _id: '$m',
+      s: { $sum: { $cond: [{ $eq: ['$status', 'succeeded'] }, '$amount', 0] } },
+      f: { $sum: { $cond: [{ $eq: ['$status', 'failed'] }, 1, 0] } }
+    } },
+    { $sort: { _id: 1 } }
+  ]).toArray();
+  const premiumSeries = premiumRaw.map((r) => ({ m: r._id, s: r.s, f: r.f }));
+  const policyDist = policyDistRaw.map((r) => ({ name: r._id, c: r.c }));
+
+  const [totalApplications, totalClaims, totalPolicies] = await Promise.all([
+    coll('applications').countDocuments({}),
+    coll('claims').countDocuments({}),
+    coll('policies').countDocuments({})
+  ]);
+
   res.json({
     cards: { totalCustomers, activePolicies, pendingApplications, underwriting, premiumCollected, outstanding, failedPayments, pendingClaims, approvedClaims, openTickets, quotes },
-    totals: { totalApplications: r('SELECT COUNT(*) c FROM applications').c, totalClaims: r('SELECT COUNT(*) c FROM claims').c, totalPolicies: r('SELECT COUNT(*) c FROM policies').c },
+    totals: { totalApplications, totalClaims, totalPolicies },
     note: 'Premium collections are customer premium payments. They are not business revenue.',
     series: { customers: months, premiums: premiumSeries, applications: appSeries, claims: claimSeries },
     policyDist, statusDist, payStatus
   });
-});
+}));
 
-router.get('/customers', requirePermission('customers.read'), (req, res) => {
+router.get('/customers', requirePermission('customers.read'), ah(async (req, res) => {
   const { q, status } = req.query;
-  let rows = db.prepare(`SELECT u.id, u.first_name, u.last_name, u.email, u.phone, u.status, u.created_at, u.email_verified,
-      cp.city, cp.state, cp.profile_complete,
-      (SELECT COUNT(*) FROM policies p WHERE p.customer_id = u.id) policies,
-      (SELECT COALESCE(SUM(coverage_amount),0) FROM policies p WHERE p.customer_id = u.id AND p.status IN ('active','grace_period')) coverage
-    FROM users u LEFT JOIN customer_profiles cp ON cp.user_id = u.id
-    WHERE u.role = 'customer' AND u.deleted_at IS NULL ORDER BY u.created_at DESC`).all();
+  const users = await many('users', { role: 'customer', deleted_at: null }, { sort: { created_at: -1 } });
+  const profiles = await many('customer_profiles', {});
+  const profileMap = new Map(profiles.map((p) => [p.user_id, p]));
+  const policyRows = await coll('policies').aggregate([
+    { $group: { _id: '$customer_id', policies: { $sum: 1 }, coverage: { $sum: { $cond: [{ $in: ['$status', ['active', 'grace_period']] }, '$coverage_amount', 0] } } } }
+  ]).toArray();
+  const polMap = new Map(policyRows.map((r) => [r._id, r]));
+  let rows = users.map((u) => {
+    const cp = profileMap.get(u.id);
+    const agg = polMap.get(u.id);
+    return {
+      id: u.id, first_name: u.first_name, last_name: u.last_name, email: u.email, phone: u.phone,
+      status: u.status, created_at: u.created_at, email_verified: u.email_verified,
+      city: cp?.city || null, state: cp?.state || null, profile_complete: cp?.profile_complete || 0,
+      policies: agg?.policies || 0, coverage: agg?.coverage || 0
+    };
+  });
   if (status && status !== 'all') rows = rows.filter((r) => r.status === status);
   if (q) rows = rows.filter((r) => `${r.first_name} ${r.last_name} ${r.email} ${r.city || ''}`.toLowerCase().includes(String(q).toLowerCase()));
   res.json({ customers: rows });
-});
+}));
 
-router.get('/customers/:id', requirePermission('customers.read'), (req, res) => {
-  const u = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'customer'").get(req.params.id);
+router.get('/customers/:id', requirePermission('customers.read'), ah(async (req, res) => {
+  const u = await one('users', { id: Number(req.params.id), role: 'customer' });
   if (!u) return res.status(404).json({ error: 'Customer not found.' });
-  const profile = db.prepare('SELECT * FROM customer_profiles WHERE user_id = ?').get(u.id);
-  const policies = db.prepare(`SELECT p.*, pr.name plan FROM policies p LEFT JOIN products pr ON pr.id = p.product_id WHERE p.customer_id = ?`).all(u.id);
-  const applications = db.prepare(`SELECT a.*, pr.name plan FROM applications a LEFT JOIN products pr ON pr.id = a.product_id WHERE a.customer_id = ?`).all(u.id);
-  const payments = db.prepare('SELECT * FROM payments WHERE customer_id = ? ORDER BY created_at DESC LIMIT 20').all(u.id);
-  const claims = db.prepare('SELECT * FROM claims WHERE customer_id = ?').all(u.id);
-  const beneficiaries = db.prepare(`SELECT b.*, p.policy_number FROM beneficiaries b JOIN policies p ON p.id = b.policy_id WHERE p.customer_id = ?`).all(u.id);
-  const documents = db.prepare('SELECT * FROM documents WHERE customer_id = ? ORDER BY uploaded_at DESC').all(u.id);
-  const tickets = db.prepare('SELECT * FROM support_tickets WHERE customer_id = ?').all(u.id);
-  const activity = db.prepare('SELECT * FROM audit_logs WHERE actor_id = ? ORDER BY created_at DESC LIMIT 30').all(u.id);
+  const [profile, policiesRaw, applicationsRaw, payments, claims, beneficiariesRaw, documents, tickets, activity, products] = await Promise.all([
+    one('customer_profiles', { user_id: u.id }),
+    many('policies', { customer_id: u.id }),
+    many('applications', { customer_id: u.id }),
+    many('payments', { customer_id: u.id }, { sort: { created_at: -1 }, limit: 20 }),
+    many('claims', { customer_id: u.id }),
+    many('beneficiaries', { policy_id: { $in: (await many('policies', { customer_id: u.id }, { projection: { id: 1 } })).map((p) => p.id) } }),
+    many('documents', { customer_id: u.id }, { sort: { uploaded_at: -1 } }),
+    many('support_tickets', { customer_id: u.id }),
+    many('audit_logs', { actor_id: u.id }, { sort: { created_at: -1 }, limit: 30 }),
+    many('products', {}, { projection: { id: 1, name: 1 } })
+  ]);
+  const productMap = new Map(products.map((p) => [p.id, p]));
+  const policyMap = new Map(policiesRaw.map((p) => [p.id, p]));
+  const policies = policiesRaw.map((p) => ({ ...p, plan: productMap.get(p.product_id)?.name || null }));
+  const applications = applicationsRaw.map((a) => ({ ...a, plan: productMap.get(a.product_id)?.name || null }));
+  const beneficiaries = beneficiariesRaw.map((b) => ({ ...b, policy_number: policyMap.get(b.policy_id)?.policy_number || null }));
   res.json({
-    customer: { ...publicUser(u), status: u.status, createdAt: u.created_at, profile },
+    customer: { ...(await publicUser(u)), status: u.status, createdAt: u.created_at, profile: profile || null },
     policies, applications, payments, claims, beneficiaries, documents, tickets, activity
   });
-});
+}));
 
-router.patch('/customers/:id', requirePermission('customers.write'), (req, res) => {
+router.patch('/customers/:id', requirePermission('customers.write'), ah(async (req, res) => {
   const { status, internalNotes } = req.body || {};
-  const u = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'customer'").get(req.params.id);
+  const u = await one('users', { id: Number(req.params.id), role: 'customer' });
   if (!u) return res.status(404).json({ error: 'Customer not found.' });
   if (status && ['active', 'restricted', 'suspended'].includes(status)) {
-    db.prepare("UPDATE users SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, u.id);
-    audit(req.user, 'customer.status_changed', 'customer', u.id, `Set to ${status}`, req.ip);
-    notify(u.id, 'security', 'Account status changed', `Your account status is now: ${status}. Contact support if you have questions.`, '/portal/support');
+    await upd('users', { id: u.id }, { status });
+    await audit(req.user, 'customer.status_changed', 'customer', u.id, `Set to ${status}`, req.ip);
+    await notify(u.id, 'security', 'Account status changed', `Your account status is now: ${status}. Contact support if you have questions.`, '/portal/support');
   }
   if (typeof internalNotes === 'string') {
-    db.prepare('UPDATE customer_profiles SET internal_notes = ? WHERE user_id = ?').run(internalNotes, u.id);
-    audit(req.user, 'customer.notes_updated', 'customer', u.id, 'Internal note updated', req.ip);
+    await coll('customer_profiles').updateOne({ user_id: u.id }, { $set: { internal_notes: internalNotes } }, { upsert: true });
+    await audit(req.user, 'customer.notes_updated', 'customer', u.id, 'Internal note updated', req.ip);
   }
   res.json({ ok: true, message: 'Customer record updated.' });
-});
+}));
 
-router.get('/applications', requirePermission('applications.read'), (req, res) => {
+router.get('/applications', requirePermission('applications.read'), ah(async (req, res) => {
   const { q, status } = req.query;
-  let rows = db.prepare(`SELECT a.*, pr.name plan, u.first_name, u.last_name, u.email
-    FROM applications a LEFT JOIN products pr ON pr.id = a.product_id LEFT JOIN users u ON u.id = a.customer_id
-    ORDER BY a.submitted_at DESC`).all();
+  const rowsRaw = await many('applications', {}, { sort: { submitted_at: -1 } });
+  const [productMap, userMap] = await Promise.all([
+    maps('products', rowsRaw.map((a) => a.product_id), { id: 1, name: 1 }),
+    maps('users', rowsRaw.map((a) => a.customer_id), { id: 1, first_name: 1, last_name: 1, email: 1 })
+  ]);
+  let rows = rowsRaw.map((a) => {
+    const u = userMap.get(a.customer_id);
+    return { ...a, plan: productMap.get(a.product_id)?.name || null, first_name: u?.first_name || null, last_name: u?.last_name || null, email: u?.email || null };
+  });
   if (status && status !== 'all') rows = rows.filter((r) => r.status === status);
   if (q) rows = rows.filter((r) => `${r.reference} ${r.first_name} ${r.last_name} ${r.email}`.toLowerCase().includes(String(q).toLowerCase()));
   res.json({ applications: rows });
-});
+}));
 
-router.patch('/applications/:id', requirePermission('applications.write'), (req, res) => {
+router.patch('/applications/:id', requirePermission('applications.write'), ah(async (req, res) => {
   const { status, assignedStaffId, internalNotes, insurerDecision } = req.body || {};
-  const a = db.prepare('SELECT * FROM applications WHERE id = ?').get(req.params.id);
+  const a = await one('applications', { id: Number(req.params.id) });
   if (!a) return res.status(404).json({ error: 'Application not found.' });
   const valid = ['draft', 'submitted', 'awaiting_information', 'underwriting', 'approved', 'declined', 'withdrawn'];
   if (status) {
     if (!valid.includes(status)) return res.status(400).json({ error: 'Unknown application status.' });
-    db.prepare("UPDATE applications SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, a.id);
-    notify(a.customer_id, 'applications', 'Application updated', `Application ${a.reference} is now: ${status.replace(/_/g, ' ')}.`, '/portal/applications');
+    await upd('applications', { id: a.id }, { status });
+    await notify(a.customer_id, 'applications', 'Application updated', `Application ${a.reference} is now: ${status.replace(/_/g, ' ')}.`, '/portal/applications');
   }
-  if (assignedStaffId !== undefined) db.prepare('UPDATE applications SET assigned_staff_id = ? WHERE id = ?').run(assignedStaffId || null, a.id);
-  if (typeof internalNotes === 'string') db.prepare('UPDATE applications SET internal_notes = ? WHERE id = ?').run(internalNotes, a.id);
+  if (assignedStaffId !== undefined) await upd('applications', { id: a.id }, { assigned_staff_id: assignedStaffId || null });
+  if (typeof internalNotes === 'string') await upd('applications', { id: a.id }, { internal_notes: internalNotes });
   if (insurerDecision) {
     // Manual record of an insurer decision. No carrier API is connected.
-    db.prepare("UPDATE applications SET insurer_decision = ?, decision_source = 'manual_insurer_record', updated_at = datetime('now') WHERE id = ?").run(insurerDecision, a.id);
+    await upd('applications', { id: a.id }, { insurer_decision: insurerDecision, decision_source: 'manual_insurer_record' });
   }
-  audit(req.user, 'application.updated', 'application', a.id, `${a.reference} ${status || ''} ${insurerDecision || ''}`.trim(), req.ip);
+  await audit(req.user, 'application.updated', 'application', a.id, `${a.reference} ${status || ''} ${insurerDecision || ''}`.trim(), req.ip);
   res.json({ ok: true, message: 'Application updated.', note: insurerDecision ? 'Insurer decision recorded manually. No carrier API is connected.' : undefined });
-});
+}));
 
-router.get('/policies', requirePermission('policies.read'), (req, res) => {
+router.get('/policies', requirePermission('policies.read'), ah(async (req, res) => {
   const { q, status } = req.query;
-  let rows = db.prepare(`SELECT p.*, pr.name plan, u.first_name, u.last_name, u.email
-    FROM policies p LEFT JOIN products pr ON pr.id = p.product_id LEFT JOIN users u ON u.id = p.customer_id ORDER BY p.created_at DESC`).all();
+  const rowsRaw = await many('policies', {}, { sort: { created_at: -1 } });
+  const [productMap, userMap] = await Promise.all([
+    maps('products', rowsRaw.map((p) => p.product_id), { id: 1, name: 1 }),
+    maps('users', rowsRaw.map((p) => p.customer_id), { id: 1, first_name: 1, last_name: 1, email: 1 })
+  ]);
+  let rows = rowsRaw.map((p) => {
+    const u = userMap.get(p.customer_id);
+    return { ...p, plan: productMap.get(p.product_id)?.name || null, first_name: u?.first_name || null, last_name: u?.last_name || null, email: u?.email || null };
+  });
   if (status && status !== 'all') rows = rows.filter((r) => r.status === status);
   if (q) rows = rows.filter((r) => `${r.policy_number} ${r.first_name} ${r.last_name} ${r.email}`.toLowerCase().includes(String(q).toLowerCase()));
   res.json({ policies: rows, statuses: ['pending', 'underwriting', 'active', 'grace_period', 'lapsed', 'cancelled', 'matured', 'declined'] });
-});
+}));
 
-router.patch('/policies/:id', requirePermission('policies.write'), (req, res) => {
-  const p = db.prepare('SELECT * FROM policies WHERE id = ?').get(req.params.id);
+router.patch('/policies/:id', requirePermission('policies.write'), ah(async (req, res) => {
+  const p = await one('policies', { id: Number(req.params.id) });
   if (!p) return res.status(404).json({ error: 'Policy not found.' });
   const { status, note } = req.body || {};
   const allowed = ['pending', 'underwriting', 'active', 'grace_period', 'lapsed', 'cancelled', 'matured', 'declined'];
   if (status && !allowed.includes(status)) return res.status(400).json({ error: 'Unknown policy status.' });
   if (!status && !note) return res.status(400).json({ error: 'Nothing to update.' });
   if (status) {
-    db.prepare("UPDATE policies SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, p.id);
-    notify(p.customer_id, 'policy', 'Policy updated', `Policy ${p.policy_number} is now: ${status.replace(/_/g, ' ')}.`, '/portal/policies');
+    await upd('policies', { id: p.id }, { status });
+    await notify(p.customer_id, 'policy', 'Policy updated', `Policy ${p.policy_number} is now: ${status.replace(/_/g, ' ')}.`, '/portal/policies');
   }
-  audit(req.user, 'policy.updated', 'policy', p.id, `${p.policy_number} ${status || ''} ${note || ''}`.trim(), req.ip);
+  await audit(req.user, 'policy.updated', 'policy', p.id, `${p.policy_number} ${status || ''} ${note || ''}`.trim(), req.ip);
   res.json({ ok: true, message: 'Policy record updated.', note: 'The issuing insurer remains the source of truth for policy status.' });
-});
+}));
 
-router.get('/payments', requirePermission('payments.read'), (req, res) => {
+router.get('/payments', requirePermission('payments.read'), ah(async (req, res) => {
   const { q, status } = req.query;
-  let rows = db.prepare(`SELECT pay.*, u.first_name, u.last_name, u.email, pol.policy_number
-    FROM payments pay LEFT JOIN users u ON u.id = pay.customer_id LEFT JOIN policies pol ON pol.id = pay.policy_id
-    ORDER BY pay.created_at DESC`).all();
+  const rowsRaw = await many('payments', {}, { sort: { created_at: -1 } });
+  const [userMap, polMap] = await Promise.all([
+    maps('users', rowsRaw.map((p) => p.customer_id), { id: 1, first_name: 1, last_name: 1, email: 1 }),
+    maps('policies', rowsRaw.map((p) => p.policy_id), { id: 1, policy_number: 1 })
+  ]);
+  let rows = rowsRaw.map((pay) => {
+    const u = userMap.get(pay.customer_id);
+    return { ...pay, first_name: u?.first_name || null, last_name: u?.last_name || null, email: u?.email || null, policy_number: polMap.get(pay.policy_id)?.policy_number || null };
+  });
   if (status && status !== 'all') rows = rows.filter((r) => r.status === status);
   if (q) rows = rows.filter((r) => `${r.reference} ${r.first_name} ${r.last_name} ${r.policy_number || ''}`.toLowerCase().includes(String(q).toLowerCase()));
   const totals = rows.reduce((acc, r) => {
@@ -168,24 +261,33 @@ router.get('/payments', requirePermission('payments.read'), (req, res) => {
     return acc;
   }, {});
   res.json({ payments: rows, totals, provider: 'stripe' });
-});
+}));
 
-router.post('/payments/:id/adjust', requirePermission('payments.write'), (req, res) => {
-  const p = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
+router.post('/payments/:id/adjust', requirePermission('payments.write'), ah(async (req, res) => {
+  const p = await one('payments', { id: Number(req.params.id) });
   if (!p) return res.status(404).json({ error: 'Payment not found.' });
   const { status, reason } = req.body || {};
   if (!['pending', 'succeeded', 'failed', 'refunded', 'reversed'].includes(status)) return res.status(400).json({ error: 'Choose a valid payment status.' });
   if (!reason?.trim()) return res.status(400).json({ error: 'A reason is required for a manual adjustment.' });
-  db.prepare("UPDATE payments SET status = ?, failure_reason = CASE WHEN ? = 'failed' THEN ? ELSE failure_reason END WHERE id = ?")
-    .run(status, status, reason, p.id);
-  notify(p.customer_id, 'payments', 'Payment record adjusted', `A payment record (${p.reference}) was updated by our team. Reason: ${reason}`, '/portal/payment-history');
-  audit(req.user, 'payment.manual_adjustment', 'payment', p.id, `${p.reference} -> ${status}. Reason: ${reason}`, req.ip);
+  const patch = { status };
+  if (status === 'failed') patch.failure_reason = reason;
+  await upd('payments', { id: p.id }, patch);
+  await notify(p.customer_id, 'payments', 'Payment record adjusted', `A payment record (${p.reference}) was updated by our team. Reason: ${reason}`, '/portal/payment-history');
+  await audit(req.user, 'payment.manual_adjustment', 'payment', p.id, `${p.reference} -> ${status}. Reason: ${reason}`, req.ip);
   res.json({ ok: true, message: 'Adjustment recorded in the audit log.' });
-});
+}));
 
-router.get('/payments/export', requirePermission('payments.read'), (req, res) => {
-  const rows = db.prepare(`SELECT pay.reference, pay.amount, pay.status, pay.method_label, pay.description, pay.paid_at, u.email, p.policy_number
-    FROM payments pay LEFT JOIN users u ON u.id = pay.customer_id LEFT JOIN policies p ON p.id = pay.policy_id ORDER BY pay.created_at DESC`).all();
+router.get('/payments/export', requirePermission('payments.read'), ah(async (req, res) => {
+  const rowsRaw = await many('payments', {}, { sort: { created_at: -1 } });
+  const [userMap, polMap] = await Promise.all([
+    maps('users', rowsRaw.map((p) => p.customer_id), { id: 1, email: 1 }),
+    maps('policies', rowsRaw.map((p) => p.policy_id), { id: 1, policy_number: 1 })
+  ]);
+  const rows = rowsRaw.map((pay) => ({
+    reference: pay.reference, amount: pay.amount, status: pay.status, method_label: pay.method_label,
+    description: pay.description, paid_at: pay.paid_at, email: userMap.get(pay.customer_id)?.email || null,
+    policy_number: polMap.get(pay.policy_id)?.policy_number || null
+  }));
   const csv = toCsv(rows, [
     { label: 'Reference', value: 'reference' }, { label: 'Customer', value: 'email' },
     { label: 'Policy', value: 'policy_number' }, { label: 'Amount', value: 'amount' },
@@ -194,91 +296,121 @@ router.get('/payments/export', requirePermission('payments.read'), (req, res) =>
   ]);
   res.setHeader('Content-Type', 'text/csv');
   res.setHeader('Content-Disposition', 'attachment; filename="premium-payments.csv"');
-  audit(req.user, 'report.exported', 'payments', 'all', 'CSV export', req.ip);
+  await audit(req.user, 'report.exported', 'payments', 'all', 'CSV export', req.ip);
   res.send(csv);
-});
+}));
 
-router.get('/claims', requirePermission('claims.read'), (req, res) => {
+router.get('/claims', requirePermission('claims.read'), ah(async (req, res) => {
   const { q, status } = req.query;
-  let rows = db.prepare(`SELECT c.*, p.policy_number, u.first_name, u.last_name
-    FROM claims c LEFT JOIN policies p ON p.id = c.policy_id LEFT JOIN users u ON u.id = c.customer_id ORDER BY c.created_at DESC`).all();
+  const rowsRaw = await many('claims', {}, { sort: { created_at: -1 } });
+  const [polMap, userMap] = await Promise.all([
+    maps('policies', rowsRaw.map((c) => c.policy_id), { id: 1, policy_number: 1 }),
+    maps('users', rowsRaw.map((c) => c.customer_id), { id: 1, first_name: 1, last_name: 1 })
+  ]);
+  let rows = rowsRaw.map((c) => {
+    const u = userMap.get(c.customer_id);
+    return { ...c, policy_number: polMap.get(c.policy_id)?.policy_number || null, first_name: u?.first_name || null, last_name: u?.last_name || null };
+  });
   if (status && status !== 'all') rows = rows.filter((r) => r.status === status);
   if (q) rows = rows.filter((r) => `${r.reference} ${r.claimant_name} ${r.policy_number || ''}`.toLowerCase().includes(String(q).toLowerCase()));
   res.json({ claims: rows });
-});
+}));
 
-router.get('/claims/:id', requirePermission('claims.read'), (req, res) => {
-  const c = db.prepare(`SELECT c.*, p.policy_number, p.coverage_amount, u.first_name, u.last_name, u.email
-    FROM claims c LEFT JOIN policies p ON p.id = c.policy_id LEFT JOIN users u ON u.id = c.customer_id WHERE c.id = ?`).get(req.params.id);
+router.get('/claims/:id', requirePermission('claims.read'), ah(async (req, res) => {
+  const c = await one('claims', { id: Number(req.params.id) });
   if (!c) return res.status(404).json({ error: 'Claim not found.' });
-  const staff = db.prepare("SELECT id, first_name, last_name FROM users WHERE role IN ('claims_officer','super_admin','administrator')").all();
-  const documents = db.prepare('SELECT * FROM claim_documents WHERE claim_id = ?').all(c.id);
-  const timeline = db.prepare("SELECT * FROM audit_logs WHERE entity = 'claim' AND entity_id = ? ORDER BY created_at").all(String(c.id));
-  res.json({ claim: c, staff, documents, timeline });
-});
+  const [policy, user, staff, documents, timeline] = await Promise.all([
+    c.policy_id ? one('policies', { id: c.policy_id }) : null,
+    c.customer_id ? one('users', { id: c.customer_id }, { projection: { first_name: 1, last_name: 1, email: 1 } }) : null,
+    many('users', { role: { $in: ['claims_officer', 'super_admin', 'administrator'] } }, { projection: { id: 1, first_name: 1, last_name: 1 } }),
+    many('claim_documents', { claim_id: c.id }),
+    many('audit_logs', { entity: 'claim', entity_id: String(c.id) }, { sort: { created_at: 1 } })
+  ]);
+  res.json({
+    claim: {
+      ...c, policy_number: policy?.policy_number || null, coverage_amount: policy?.coverage_amount || null,
+      first_name: user?.first_name || null, last_name: user?.last_name || null, email: user?.email || null
+    },
+    staff, documents, timeline
+  });
+}));
 
-router.patch('/claims/:id', requirePermission('claims.write'), (req, res) => {
-  const c = db.prepare('SELECT * FROM claims WHERE id = ?').get(req.params.id);
+router.patch('/claims/:id', requirePermission('claims.write'), ah(async (req, res) => {
+  const c = await one('claims', { id: Number(req.params.id) });
   if (!c) return res.status(404).json({ error: 'Claim not found.' });
   const valid = ['submitted', 'under_review', 'documents_required', 'processing', 'approved', 'payment_processing', 'paid', 'denied'];
   const { status, officerId, latestUpdate, insurerDecision, settlementAmount, requestDocument } = req.body || {};
   if (status && !valid.includes(status)) return res.status(400).json({ error: 'Unknown claim status.' });
   if (status) {
-    db.prepare("UPDATE claims SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, c.id);
-    notify(c.customer_id, 'claims', 'Claim status updated', `Claim ${c.reference} is now: ${status.replace(/_/g, ' ')}.`, '/portal/claims');
+    await upd('claims', { id: c.id }, { status });
+    await notify(c.customer_id, 'claims', 'Claim status updated', `Claim ${c.reference} is now: ${status.replace(/_/g, ' ')}.`, '/portal/claims');
   }
-  if (officerId !== undefined) db.prepare('UPDATE claims SET officer_id = ? WHERE id = ?').run(officerId || null, c.id);
+  if (officerId !== undefined) await upd('claims', { id: c.id }, { officer_id: officerId || null });
   if (typeof latestUpdate === 'string' && latestUpdate.trim()) {
-    db.prepare("UPDATE claims SET latest_update = ?, updated_at = datetime('now') WHERE id = ?").run(latestUpdate.trim(), c.id);
-    notify(c.customer_id, 'claims', `Update on claim ${c.reference}`, latestUpdate.trim(), '/portal/claims');
+    await upd('claims', { id: c.id }, { latest_update: latestUpdate.trim() });
+    await notify(c.customer_id, 'claims', `Update on claim ${c.reference}`, latestUpdate.trim(), '/portal/claims');
   }
   if (requestDocument) {
-    db.prepare("UPDATE claims SET status = 'documents_required', updated_at = datetime('now') WHERE id = ?").run(c.id);
-    notify(c.customer_id, 'claims', `Documents requested for ${c.reference}`, String(requestDocument), '/portal/claims');
+    await upd('claims', { id: c.id }, { status: 'documents_required' });
+    await notify(c.customer_id, 'claims', `Documents requested for ${c.reference}`, String(requestDocument), '/portal/claims');
   }
   if (insurerDecision) {
-    db.prepare("UPDATE claims SET insurer_decision = ?, settlement_amount = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(String(insurerDecision), Number(settlementAmount) || c.settlement_amount || null, c.id);
+    await upd('claims', { id: c.id }, { insurer_decision: String(insurerDecision), settlement_amount: Number(settlementAmount) || c.settlement_amount || null });
   }
-  audit(req.user, 'claim.updated', 'claim', c.id, `${c.reference} ${status || ''} ${insurerDecision || ''} ${requestDocument || ''}`.trim(), req.ip);
+  await audit(req.user, 'claim.updated', 'claim', c.id, `${c.reference} ${status || ''} ${insurerDecision || ''} ${requestDocument || ''}`.trim(), req.ip);
   res.json({ ok: true, message: 'Claim record updated.', note: 'Only the insurer can approve a claim or promise a payment. This records their decision.' });
-});
+}));
 
-router.get('/beneficiaries', requirePermission('beneficiaries.read'), (req, res) => {
-  const requests = db.prepare(`SELECT r.*, p.policy_number, u.first_name, u.last_name
-    FROM beneficiary_requests r JOIN policies p ON p.id = r.policy_id JOIN users u ON u.id = r.customer_id ORDER BY r.created_at DESC`).all();
-  const records = db.prepare(`SELECT b.*, p.policy_number, u.first_name, u.last_name FROM beneficiaries b
-    JOIN policies p ON p.id = b.policy_id JOIN users u ON u.id = p.customer_id ORDER BY b.policy_id`).all();
+router.get('/beneficiaries', requirePermission('beneficiaries.read'), ah(async (req, res) => {
+  const [reqRaw, benRaw] = await Promise.all([
+    many('beneficiary_requests', {}, { sort: { created_at: -1 } }),
+    many('beneficiaries', {}, { sort: { policy_id: 1 } })
+  ]);
+  const [polMap, userMap] = await Promise.all([
+    maps('policies', [...reqRaw.map((r) => r.policy_id), ...benRaw.map((b) => b.policy_id)], { id: 1, policy_number: 1, customer_id: 1 }),
+    maps('users', reqRaw.map((r) => r.customer_id), { id: 1, first_name: 1, last_name: 1 })
+  ]);
+  const requests = reqRaw.map((r) => {
+    const u = userMap.get(r.customer_id);
+    return { ...r, policy_number: polMap.get(r.policy_id)?.policy_number || null, first_name: u?.first_name || null, last_name: u?.last_name || null };
+  });
+  const ownerIds = benRaw.map((b) => polMap.get(b.policy_id)?.customer_id).filter(Boolean);
+  const ownerMap = ownerIds.length ? await maps('users', ownerIds, { id: 1, first_name: 1, last_name: 1 }) : new Map();
+  const records = benRaw.map((b) => {
+    const pol = polMap.get(b.policy_id);
+    const u = pol ? ownerMap.get(pol.customer_id) : null;
+    return { ...b, policy_number: pol?.policy_number || null, first_name: u?.first_name || null, last_name: u?.last_name || null };
+  });
   res.json({ requests, beneficiaries: records });
-});
+}));
 
-router.patch('/beneficiary-requests/:id', requirePermission('beneficiaries.write'), (req, res) => {
-  const r = db.prepare('SELECT * FROM beneficiary_requests WHERE id = ?').get(req.params.id);
+router.patch('/beneficiary-requests/:id', requirePermission('beneficiaries.write'), ah(async (req, res) => {
+  const r = await one('beneficiary_requests', { id: Number(req.params.id) });
   if (!r) return res.status(404).json({ error: 'Request not found.' });
   const valid = ['submitted', 'insurer_review', 'documents_required', 'approved', 'declined'];
   const { status, insurerReference, apply } = req.body || {};
   if (status && !valid.includes(status)) return res.status(400).json({ error: 'Unknown request status.' });
-  if (status) db.prepare("UPDATE beneficiary_requests SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, r.id);
-  if (insurerReference) db.prepare('UPDATE beneficiary_requests SET insurer_reference = ? WHERE id = ?').run(insurerReference, r.id);
+  if (status) await upd('beneficiary_requests', { id: r.id }, { status });
+  if (insurerReference) await upd('beneficiary_requests', { id: r.id }, { insurer_reference: insurerReference });
   if (apply && status === 'approved') {
     const list = parse(r.allocation_json, []);
     const total = list.filter((a) => (a.type || 'primary') === 'primary').reduce((s, a) => s + Number(a.allocation || 0), 0);
     if (list.length && Math.round(total) !== 100) return res.status(400).json({ error: 'Primary allocations must total 100% before applying.' });
-    for (const b of db.prepare('SELECT * FROM beneficiaries WHERE policy_id = ?').all(r.policy_id)) {
-      db.prepare("UPDATE beneficiaries SET status = 'superseded' WHERE id = ?").run(b.id);
-    }
+    await updMany('beneficiaries', { policy_id: r.policy_id }, { status: 'superseded' });
     for (const a of list) {
-      db.prepare('INSERT INTO beneficiaries (policy_id, full_name, relationship, type, allocation, designation_date, status) VALUES (?,?,?,?,?,date(\'now\'),\'designated\')')
-        .run(r.policy_id, a.name, a.relationship || '', a.type || 'primary', Number(a.allocation) || 0);
+      await add('beneficiaries', {
+        policy_id: r.policy_id, full_name: a.name, relationship: a.relationship || '', type: a.type || 'primary',
+        allocation: Number(a.allocation) || 0, designation_date: nowIso().slice(0, 10), status: 'designated'
+      });
     }
-    notify(r.customer_id, 'beneficiaries', 'Beneficiary change approved', `Request ${r.reference} was approved by the insurer and the new designations are recorded.`, '/portal/beneficiaries');
+    await notify(r.customer_id, 'beneficiaries', 'Beneficiary change approved', `Request ${r.reference} was approved by the insurer and the new designations are recorded.`, '/portal/beneficiaries');
   }
-  audit(req.user, 'beneficiary.request_updated', 'beneficiary_request', r.id, `${r.reference} ${status || ''}`, req.ip);
+  await audit(req.user, 'beneficiary.request_updated', 'beneficiary_request', r.id, `${r.reference} ${status || ''}`, req.ip);
   res.json({ ok: true, message: 'Beneficiary request updated.', note: 'The insurer must approve before designations change.' });
-});
+}));
 
-router.get('/products', requirePermission('products.read'), (req, res) => {
-  const rows = db.prepare('SELECT * FROM products ORDER BY sort_order').all();
+router.get('/products', requirePermission('products.read'), ah(async (req, res) => {
+  const rows = await many('products', {}, { sort: { sort_order: 1 } });
   res.json({
     products: rows.map((p) => ({
       id: p.id, slug: p.slug, name: p.name, positioning: p.positioning, description: p.description, audience: p.audience,
@@ -287,24 +419,27 @@ router.get('/products', requirePermission('products.read'), (req, res) => {
       active: !!p.active, visible: !!p.visible, illustrative: !!p.illustrative, approvedPricing: !!p.approved_pricing, updatedAt: p.updated_at
     }))
   });
-});
+}));
 
-router.post('/products', requirePermission('products.write'), (req, res) => {
+router.post('/products', requirePermission('products.write'), ah(async (req, res) => {
   const b = req.body || {};
   if (!b.name?.trim()) return res.status(400).json({ error: 'Product name is required.' });
   const slug = (b.slug || b.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  if (db.prepare('SELECT id FROM products WHERE slug = ?').get(slug)) return res.status(409).json({ error: 'That URL name is already used.' });
-  const info = db.prepare(`INSERT INTO products (slug, name, positioning, description, audience, coverage_min, coverage_max, sample_coverage, sample_premium, benefits, riders, eligibility, active, visible, illustrative, approved_pricing, sort_order)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(slug, b.name.trim(), b.positioning || '', b.description || '', b.audience || '',
-    Number(b.coverageMin) || 0, Number(b.coverageMax) || 0, Number(b.sampleCoverage) || 0, Number(b.samplePremium) || 0,
-    JSON.stringify(b.benefits || []), JSON.stringify(b.riders || []), JSON.stringify(b.eligibility || []),
-    b.active === false ? 0 : 1, b.visible === false ? 0 : 1, b.illustrative === false ? 0 : 1, b.approvedPricing ? 1 : 0, 99);
-  audit(req.user, 'product.created', 'product', info.lastInsertRowid, b.name, req.ip);
-  res.status(201).json({ ok: true, id: Number(info.lastInsertRowid), message: 'Product created.' });
-});
+  if (await one('products', { slug })) return res.status(409).json({ error: 'That URL name is already used.' });
+  const product = await add('products', {
+    slug, name: b.name.trim(), positioning: b.positioning || '', description: b.description || '', audience: b.audience || '',
+    coverage_min: Number(b.coverageMin) || 0, coverage_max: Number(b.coverageMax) || 0,
+    sample_coverage: Number(b.sampleCoverage) || 0, sample_premium: Number(b.samplePremium) || 0,
+    benefits: JSON.stringify(b.benefits || []), riders: JSON.stringify(b.riders || []), eligibility: JSON.stringify(b.eligibility || []),
+    active: b.active === false ? 0 : 1, visible: b.visible === false ? 0 : 1,
+    illustrative: b.illustrative === false ? 0 : 1, approved_pricing: b.approvedPricing ? 1 : 0, sort_order: 99
+  });
+  await audit(req.user, 'product.created', 'product', product.id, b.name, req.ip);
+  res.status(201).json({ ok: true, id: product.id, message: 'Product created.' });
+}));
 
-router.patch('/products/:id', requirePermission('products.write'), (req, res) => {
-  const p = db.prepare('SELECT * FROM products WHERE id = ?').get(req.params.id);
+router.patch('/products/:id', requirePermission('products.write'), ah(async (req, res) => {
+  const p = await one('products', { id: Number(req.params.id) });
   if (!p) return res.status(404).json({ error: 'Product not found.' });
   const b = req.body || {};
   const fields = {
@@ -320,237 +455,318 @@ router.patch('/products/:id', requirePermission('products.write'), (req, res) =>
     illustrative: typeof b.illustrative === 'boolean' ? (b.illustrative ? 1 : 0) : p.illustrative,
     approved_pricing: typeof b.approvedPricing === 'boolean' ? (b.approvedPricing ? 1 : 0) : p.approved_pricing
   };
-  db.prepare(`UPDATE products SET name=?, positioning=?, description=?, audience=?, coverage_min=?, coverage_max=?, sample_coverage=?, sample_premium=?,
-    benefits=?, riders=?, eligibility=?, active=?, visible=?, illustrative=?, approved_pricing=?, updated_at=datetime('now') WHERE id=?`)
-    .run(fields.name, fields.positioning, fields.description, fields.audience, fields.coverage_min, fields.coverage_max,
-      fields.sample_coverage, fields.sample_premium, fields.benefits, fields.riders, fields.eligibility,
-      fields.active, fields.visible, fields.illustrative, fields.approved_pricing, p.id);
-  audit(req.user, 'product.updated', 'product', p.id, `${p.name}: ${Object.keys(b).join(', ')}`, req.ip);
+  await upd('products', { id: p.id }, fields);
+  await audit(req.user, 'product.updated', 'product', p.id, `${p.name}: ${Object.keys(b).join(', ')}`, req.ip);
   res.json({ ok: true, message: 'Product saved. Public pages update immediately.' });
-});
+}));
 
-router.get('/staff', requirePermission('staff.read'), (req, res) => {
-  const rows = db.prepare(`SELECT u.id, u.first_name, u.last_name, u.email, u.role, u.status, s.title, s.region, s.active, u.created_at
-    FROM users u LEFT JOIN staff s ON s.user_id = u.id WHERE u.role != 'customer' ORDER BY u.created_at`).all();
+router.get('/staff', requirePermission('staff.read'), ah(async (req, res) => {
+  const users = await many('users', { role: { $ne: 'customer' } }, { sort: { created_at: 1 } });
+  const staffRows = await many('staff', {});
+  const staffMap = new Map(staffRows.map((s) => [s.user_id, s]));
+  const rows = users.map((u) => {
+    const s = staffMap.get(u.id);
+    return {
+      id: u.id, first_name: u.first_name, last_name: u.last_name, email: u.email, role: u.role, status: u.status,
+      title: s?.title || null, region: s?.region || null, active: s?.active ?? null, created_at: u.created_at
+    };
+  });
   res.json({ staff: rows, roles: Object.entries(ROLE_LABELS).filter(([k]) => k !== 'customer').map(([slug, name]) => ({ slug, name })) });
-});
+}));
 
-router.post('/staff', requirePermission('staff.read'), async (req, res) => {
+router.post('/staff', requirePermission('staff.read'), ah(async (req, res) => {
   const b = req.body || {};
   if (req.user.role !== 'super_admin') return res.status(403).json({ error: 'Only a Super Admin can invite staff.' });
   if (!ROLE_LABELS[b.role] || b.role === 'customer') return res.status(400).json({ error: 'Choose a staff role.' });
-  if (db.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').get(b.email || '')) return res.status(409).json({ error: 'That email is already in use.' });
+  const cleanEmail = String(b.email || '').trim().toLowerCase();
+  if (await one('users', { email_lower: cleanEmail })) return res.status(409).json({ error: 'That email is already in use.' });
   if (!b.password || b.password.length < 10) return res.status(400).json({ error: 'Set a temporary password of at least 10 characters.' });
-  const info = db.prepare('INSERT INTO users (email, password_hash, role, first_name, last_name, phone, email_verified) VALUES (?,?,?,?,?,?,1)')
-    .run(b.email, bcrypt.hashSync(b.password, 10), b.role, b.firstName || 'New', b.lastName || 'Staff', b.phone || null);
-  db.prepare('INSERT INTO staff (user_id, title, region) VALUES (?,?,?)').run(info.lastInsertRowid, b.title || 'Staff', b.region || 'New York');
+  const user = await add('users', {
+    email: cleanEmail, email_lower: cleanEmail, password_hash: bcrypt.hashSync(b.password, 10), role: b.role,
+    first_name: b.firstName || 'New', last_name: b.lastName || 'Staff', phone: b.phone || null,
+    status: 'active', email_verified: 1
+  });
+  await add('staff', { user_id: user.id, title: b.title || 'Staff', region: b.region || 'New York', active: 1 });
   const sent = await sendEmail({ to: b.email, subject: 'Your Vital Care Health staff account', body: 'A staff account was created for you. Sign in at https://vitalcareh.com/login.' });
-  audit(req.user, 'staff.created', 'staff', info.lastInsertRowid, `${b.email} as ${b.role}`, req.ip);
+  await audit(req.user, 'staff.created', 'staff', user.id, `${b.email} as ${b.role}`, req.ip);
   res.status(201).json({ ok: true, message: 'Staff member created.', note: sent.delivered === false ? 'The email notification could not be sent right now.' : 'The staff member was notified by email.' });
-});
+}));
 
-router.patch('/staff/:id', requirePermission('staff.read'), (req, res) => {
+router.patch('/staff/:id', requirePermission('staff.read'), ah(async (req, res) => {
   if (req.user.role !== 'super_admin') return res.status(403).json({ error: 'Only a Super Admin can change staff access.' });
-  const u = db.prepare("SELECT * FROM users WHERE id = ? AND role != 'customer'").get(req.params.id);
+  const u = await one('users', { id: Number(req.params.id), role: { $ne: 'customer' } });
   if (!u) return res.status(404).json({ error: 'Staff member not found.' });
   const { role, status } = req.body || {};
-  if (role && ROLE_LABELS[role] && role !== 'customer') db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, u.id);
-  if (status && ['active', 'suspended'].includes(status)) db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, u.id);
-  audit(req.user, 'staff.updated', 'staff', u.id, `${role || ''} ${status || ''}`.trim(), req.ip);
+  if (role && ROLE_LABELS[role] && role !== 'customer') await upd('users', { id: u.id }, { role });
+  if (status && ['active', 'suspended'].includes(status)) await upd('users', { id: u.id }, { status });
+  await audit(req.user, 'staff.updated', 'staff', u.id, `${role || ''} ${status || ''}`.trim(), req.ip);
   res.json({ ok: true, message: 'Staff access updated.' });
-});
+}));
 
-router.get('/agents', requirePermission('customers.read'), (req, res) => {
-  const rows = db.prepare(`SELECT a.*, u.first_name, u.last_name, u.email, u.status FROM agents a JOIN users u ON u.id = a.user_id`).all();
-  const assigned = db.prepare(`SELECT assigned_staff_id, COUNT(*) c FROM applications WHERE assigned_staff_id IS NOT NULL GROUP BY assigned_staff_id`).all();
+router.get('/agents', requirePermission('customers.read'), ah(async (req, res) => {
+  const rowsRaw = await many('agents', {});
+  const userMap = await maps('users', rowsRaw.map((a) => a.user_id), { id: 1, first_name: 1, last_name: 1, email: 1, status: 1 });
+  const assigned = await coll('applications').aggregate([
+    { $match: { assigned_staff_id: { $ne: null } } },
+    { $group: { _id: '$assigned_staff_id', c: { $sum: 1 } } }
+  ]).toArray();
+  const rows = rowsRaw.map((a) => {
+    const u = userMap.get(a.user_id);
+    return {
+      ...a, first_name: u?.first_name || null, last_name: u?.last_name || null, email: u?.email || null, status: u?.status || null,
+      applications: assigned.find((x) => x._id === a.user_id)?.c || 0
+    };
+  });
   res.json({
-    agents: rows.map((a) => ({ ...a, applications: assigned.find((x) => x.assigned_staff_id === a.user_id)?.c || 0 })),
+    agents: rows,
     note: 'Agent licensing status must be verified by the company before an agent is activated.'
   });
-});
+}));
 
-router.get('/support', requirePermission('support.read'), (req, res) => {
+router.get('/support', requirePermission('support.read'), ah(async (req, res) => {
   const { status, q } = req.query;
-  let rows = db.prepare(`SELECT t.*, u.first_name, u.last_name, u.email,
-    (SELECT COUNT(*) FROM ticket_messages m WHERE m.ticket_id = t.id) messages
-    FROM support_tickets t JOIN users u ON u.id = t.customer_id ORDER BY t.updated_at DESC`).all();
+  const rowsRaw = await many('support_tickets', {}, { sort: { updated_at: -1 } });
+  const userMap = await maps('users', rowsRaw.map((t) => t.customer_id), { id: 1, first_name: 1, last_name: 1, email: 1 });
+  const counts = await coll('ticket_messages').aggregate([
+    { $group: { _id: '$ticket_id', c: { $sum: 1 } } }
+  ]).toArray();
+  const countMap = new Map(counts.map((r) => [r._id, r.c]));
+  let rows = rowsRaw.map((t) => {
+    const u = userMap.get(t.customer_id);
+    return { ...t, first_name: u?.first_name || null, last_name: u?.last_name || null, email: u?.email || null, messages: countMap.get(t.id) || 0 };
+  });
   if (status && status !== 'all') rows = rows.filter((r) => r.status === status);
   if (q) rows = rows.filter((r) => `${r.reference} ${r.subject} ${r.first_name} ${r.last_name}`.toLowerCase().includes(String(q).toLowerCase()));
   res.json({ tickets: rows });
-});
+}));
 
-router.get('/support/:id', requirePermission('support.read'), (req, res) => {
-  const t = db.prepare(`SELECT t.*, u.first_name, u.last_name, u.email FROM support_tickets t JOIN users u ON u.id = t.customer_id WHERE t.id = ?`).get(req.params.id);
+router.get('/support/:id', requirePermission('support.read'), ah(async (req, res) => {
+  const t = await one('support_tickets', { id: Number(req.params.id) });
   if (!t) return res.status(404).json({ error: 'Ticket not found.' });
-  res.json({ ticket: t, messages: db.prepare('SELECT * FROM ticket_messages WHERE ticket_id = ? ORDER BY created_at').all(t.id) });
-});
+  const u = await one('users', { id: t.customer_id }, { projection: { first_name: 1, last_name: 1, email: 1 } });
+  const messages = await many('ticket_messages', { ticket_id: t.id }, { sort: { created_at: 1 } });
+  res.json({
+    ticket: { ...t, first_name: u?.first_name || null, last_name: u?.last_name || null, email: u?.email || null },
+    messages
+  });
+}));
 
-router.post('/support/:id/messages', requirePermission('support.write'), (req, res) => {
-  const t = db.prepare('SELECT * FROM support_tickets WHERE id = ?').get(req.params.id);
+router.post('/support/:id/messages', requirePermission('support.write'), ah(async (req, res) => {
+  const t = await one('support_tickets', { id: Number(req.params.id) });
   if (!t) return res.status(404).json({ error: 'Ticket not found.' });
   const { body, status } = req.body || {};
   if (!body?.trim()) return res.status(400).json({ error: 'Write a reply.' });
-  db.prepare('INSERT INTO ticket_messages (ticket_id, author_id, author_name, is_staff, body) VALUES (?,?,?,1,?)')
-    .run(t.id, req.user.id, `${req.user.first_name} ${req.user.last_name}`, body.trim());
-  if (status) db.prepare("UPDATE support_tickets SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, t.id);
-  else db.prepare("UPDATE support_tickets SET updated_at = datetime('now') WHERE id = ?").run(t.id);
-  notify(t.customer_id, 'support', `Reply on ticket ${t.reference}`, body.trim().slice(0, 160), '/portal/support');
+  await add('ticket_messages', {
+    ticket_id: t.id, author_id: req.user.id, author_name: `${req.user.first_name} ${req.user.last_name}`, is_staff: 1, body: body.trim()
+  });
+  if (status) await upd('support_tickets', { id: t.id }, { status });
+  else await upd('support_tickets', { id: t.id }, {});
+  await notify(t.customer_id, 'support', `Reply on ticket ${t.reference}`, body.trim().slice(0, 160), '/portal/support');
   sendEmail({ to: 'customer', subject: `Reply on ticket ${t.reference}`, body: body.trim() });
-  audit(req.user, 'support.reply', 'ticket', t.id, t.reference, req.ip);
+  await audit(req.user, 'support.reply', 'ticket', t.id, t.reference, req.ip);
   res.json({ ok: true, message: 'Reply sent.' });
-});
+}));
 
-router.get('/quotes', requirePermission('applications.read'), (req, res) => {
-  const quotes = db.prepare('SELECT q.*, pr.name plan FROM quotes q LEFT JOIN products pr ON pr.id = q.product_id ORDER BY q.created_at DESC').all();
+router.get('/quotes', requirePermission('applications.read'), ah(async (req, res) => {
+  const rowsRaw = await many('quotes', {}, { sort: { created_at: -1 } });
+  const productMap = await maps('products', rowsRaw.map((q) => q.product_id), { id: 1, name: 1 });
+  const quotes = rowsRaw.map((q) => ({ ...q, plan: productMap.get(q.product_id)?.name || null }));
   res.json({ quotes });
-});
+}));
 
-router.get('/content', requirePermission('content.read'), (req, res) => {
-  const pages = db.prepare('SELECT * FROM content_pages ORDER BY key').all().map((p) => ({ ...p, body: parse(p.body, {}) }));
-  const posts = db.prepare('SELECT id, slug, title, category, author, status, published_at, excerpt FROM blog_posts ORDER BY published_at DESC').all();
-  const faqs = db.prepare('SELECT * FROM faqs ORDER BY sort_order').all();
-  const testimonials = parse(getSetting('testimonials', '[]'), []);
-  res.json({ pages, posts, faqs, testimonials, notice: 'Testimonials stay empty until real, verified customer statements are supplied.' });
-});
+router.get('/content', requirePermission('content.read'), ah(async (req, res) => {
+  const [pagesRaw, posts, faqs, testimonials] = await Promise.all([
+    many('content_pages', {}, { sort: { key: 1 } }),
+    many('blog_posts', {}, { sort: { published_at: -1 }, projection: { id: 1, slug: 1, title: 1, category: 1, author: 1, status: 1, published_at: 1, excerpt: 1 } }),
+    many('faqs', {}, { sort: { sort_order: 1 } }),
+    getSetting('testimonials', '[]')
+  ]);
+  const pages = pagesRaw.map((p) => ({ ...p, body: parse(p.body, {}) }));
+  res.json({ pages, posts, faqs, testimonials: parse(testimonials, []), notice: 'Testimonials stay empty until real, verified customer statements are supplied.' });
+}));
 
-router.patch('/content/:key', requirePermission('content.write'), (req, res) => {
-  const page = db.prepare('SELECT * FROM content_pages WHERE key = ?').get(req.params.key);
+router.patch('/content/:key', requirePermission('content.write'), ah(async (req, res) => {
+  const page = await one('content_pages', { key: req.params.key });
   if (!page) return res.status(404).json({ error: 'Content page not found.' });
   const { title, body, status } = req.body || {};
-  db.prepare("UPDATE content_pages SET title = ?, body = ?, status = ?, updated_at = datetime('now') WHERE key = ?")
-    .run(title ?? page.title, body ? JSON.stringify(body) : page.body, status || page.status, page.key);
-  audit(req.user, 'content.updated', 'content', page.key, page.key, req.ip);
+  await upd('content_pages', { key: page.key }, {
+    title: title ?? page.title, body: body ? JSON.stringify(body) : page.body, status: status || page.status
+  });
+  await audit(req.user, 'content.updated', 'content', page.key, page.key, req.ip);
   res.json({ ok: true, message: 'Content saved.' });
-});
+}));
 
-router.post('/posts', requirePermission('content.write'), (req, res) => {
+router.post('/posts', requirePermission('content.write'), ah(async (req, res) => {
   const b = req.body || {};
   if (!b.title?.trim()) return res.status(400).json({ error: 'A title is required.' });
   const slug = (b.slug || b.title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  const info = db.prepare(`INSERT INTO blog_posts (slug, title, excerpt, body, category, author, image, status, published_at)
-    VALUES (?,?,?,?,?,?,?,?,?)`).run(slug, b.title.trim(), b.excerpt || '', b.body || '', b.category || 'Life Insurance Basics',
-    b.author || 'Vital Care Health Editorial Team', b.image || '', b.status || 'draft', b.status === 'published' ? new Date().toISOString() : null);
-  audit(req.user, 'post.created', 'post', info.lastInsertRowid, b.title, req.ip);
-  res.status(201).json({ ok: true, id: Number(info.lastInsertRowid), slug });
-});
+  const post = await add('blog_posts', {
+    slug, title: b.title.trim(), excerpt: b.excerpt || '', body: b.body || '',
+    category: b.category || 'Life Insurance Basics', author: b.author || 'Vital Care Health Editorial Team',
+    image: b.image || '', read_minutes: 5, status: b.status || 'draft',
+    published_at: b.status === 'published' ? nowIso() : null
+  });
+  await audit(req.user, 'post.created', 'post', post.id, b.title, req.ip);
+  res.status(201).json({ ok: true, id: post.id, slug });
+}));
 
-router.patch('/posts/:id', requirePermission('content.write'), (req, res) => {
-  const p = db.prepare('SELECT * FROM blog_posts WHERE id = ?').get(req.params.id);
+router.patch('/posts/:id', requirePermission('content.write'), ah(async (req, res) => {
+  const p = await one('blog_posts', { id: Number(req.params.id) });
   if (!p) return res.status(404).json({ error: 'Article not found.' });
   const b = req.body || {};
-  db.prepare(`UPDATE blog_posts SET title=?, excerpt=?, body=?, category=?, status=?, published_at=COALESCE(?, published_at), image=? WHERE id=?`)
-    .run(b.title ?? p.title, b.excerpt ?? p.excerpt, b.body ?? p.body, b.category ?? p.category, b.status ?? p.status,
-      b.status === 'published' ? new Date().toISOString() : null, b.image ?? p.image, p.id);
-  audit(req.user, 'post.updated', 'post', p.id, p.slug, req.ip);
+  await upd('blog_posts', { id: p.id }, {
+    title: b.title ?? p.title, excerpt: b.excerpt ?? p.excerpt, body: b.body ?? p.body,
+    category: b.category ?? p.category, status: b.status ?? p.status,
+    published_at: b.status === 'published' ? nowIso() : p.published_at,
+    image: b.image ?? p.image
+  });
+  await audit(req.user, 'post.updated', 'post', p.id, p.slug, req.ip);
   res.json({ ok: true, message: 'Article saved.' });
-});
+}));
 
-router.delete('/posts/:id', requirePermission('content.write'), (req, res) => {
-  const p = db.prepare('SELECT * FROM blog_posts WHERE id = ?').get(req.params.id);
+router.delete('/posts/:id', requirePermission('content.write'), ah(async (req, res) => {
+  const p = await one('blog_posts', { id: Number(req.params.id) });
   if (!p) return res.status(404).json({ error: 'Article not found.' });
-  db.prepare('DELETE FROM blog_posts WHERE id = ?').run(p.id);
-  audit(req.user, 'post.deleted', 'post', p.id, p.slug, req.ip);
+  await coll('blog_posts').deleteOne({ id: p.id });
+  await audit(req.user, 'post.deleted', 'post', p.id, p.slug, req.ip);
   res.json({ ok: true, message: 'Article deleted.' });
-});
+}));
 
-router.post('/faqs', requirePermission('content.write'), (req, res) => {
+router.post('/faqs', requirePermission('content.write'), ah(async (req, res) => {
   const { question, answer, category } = req.body || {};
   if (!question?.trim() || !answer?.trim()) return res.status(400).json({ error: 'A question and answer are required.' });
-  const info = db.prepare('INSERT INTO faqs (question, answer, category, sort_order) VALUES (?,?,?,?)')
-    .run(question.trim(), answer.trim(), category || 'General', 99);
-  audit(req.user, 'faq.created', 'faq', info.lastInsertRowid, question, req.ip);
-  res.status(201).json({ ok: true, id: Number(info.lastInsertRowid) });
-});
+  const faq = await add('faqs', { question: question.trim(), answer: answer.trim(), category: category || 'General', sort_order: 99, published: 1 });
+  await audit(req.user, 'faq.created', 'faq', faq.id, question, req.ip);
+  res.status(201).json({ ok: true, id: faq.id });
+}));
 
-router.patch('/faqs/:id', requirePermission('content.write'), (req, res) => {
-  const f = db.prepare('SELECT * FROM faqs WHERE id = ?').get(req.params.id);
+router.patch('/faqs/:id', requirePermission('content.write'), ah(async (req, res) => {
+  const f = await one('faqs', { id: Number(req.params.id) });
   if (!f) return res.status(404).json({ error: 'FAQ not found.' });
   const b = req.body || {};
-  db.prepare('UPDATE faqs SET question=?, answer=?, category=?, published=? WHERE id=?')
-    .run(b.question ?? f.question, b.answer ?? f.answer, b.category ?? f.category, typeof b.published === 'boolean' ? (b.published ? 1 : 0) : f.published, f.id);
-  audit(req.user, 'faq.updated', 'faq', f.id, f.question, req.ip);
+  await upd('faqs', { id: f.id }, {
+    question: b.question ?? f.question, answer: b.answer ?? f.answer, category: b.category ?? f.category,
+    published: typeof b.published === 'boolean' ? (b.published ? 1 : 0) : f.published
+  });
+  await audit(req.user, 'faq.updated', 'faq', f.id, f.question, req.ip);
   res.json({ ok: true, message: 'FAQ saved.' });
-});
+}));
 
-router.get('/reports', requirePermission('reports.read'), (req, res) => {
-  const mean = (rows) => rows;
-  const customers = db.prepare("SELECT substr(created_at,1,7) month, COUNT(*) total FROM users WHERE role='customer' GROUP BY month ORDER BY month").all();
-  const policies = db.prepare(`SELECT pr.name plan, COUNT(*) total, SUM(p.coverage_amount) coverage, SUM(p.premium_amount) premium FROM policies p JOIN products pr ON pr.id=p.product_id GROUP BY pr.name`).all();
-  const apps = db.prepare('SELECT status, COUNT(*) total FROM applications GROUP BY status').all();
-  const payments = db.prepare('SELECT status, COUNT(*) total, SUM(amount) amount FROM payments GROUP BY status').all();
-  const claims = db.prepare('SELECT status, COUNT(*) total FROM claims GROUP BY status').all();
-  const support = db.prepare('SELECT status, COUNT(*) total FROM support_tickets GROUP BY status').all();
-  const beneficiaries = db.prepare('SELECT type, COUNT(*) total FROM beneficiaries GROUP BY type').all();
+router.get('/reports', requirePermission('reports.read'), ah(async (req, res) => {
+  const customersRaw = await coll('users').aggregate([
+    { $match: { role: 'customer' } },
+    { $group: { _id: { $substrCP: ['$created_at', 0, 7] }, total: { $sum: 1 } } },
+    { $sort: { _id: 1 } }
+  ]).toArray();
+  const customers = customersRaw.map((r) => ({ month: r._id, total: r.total }));
+  const policiesRaw = await coll('policies').aggregate([
+    { $lookup: { from: 'products', localField: 'product_id', foreignField: 'id', as: 'pr' } },
+    { $unwind: { path: '$pr', preserveNullAndEmptyArrays: true } },
+    { $group: { _id: '$pr.name', total: { $sum: 1 }, coverage: { $sum: '$coverage_amount' }, premium: { $sum: '$premium_amount' } } }
+  ]).toArray();
+  const policies = policiesRaw.map((r) => ({ plan: r._id, total: r.total, coverage: r.coverage, premium: r.premium }));
+  const paymentsRaw = await coll('payments').aggregate([
+    { $group: { _id: '$status', total: { $sum: 1 }, amount: { $sum: '$amount' } } }
+  ]).toArray();
+  const [appsRaw, claimsRaw, supportRaw, benRaw] = await Promise.all([
+    groupCounts('applications', 'status'),
+    groupCounts('claims', 'status'),
+    groupCounts('support_tickets', 'status'),
+    groupCounts('beneficiaries', 'type')
+  ]);
+  const toTotals = (rows, key) => rows.map((r) => ({ [key]: r[key], total: r.c }));
   res.json({
     generatedAt: new Date().toISOString(),
-    series: { customers: mean(customers) }, policies, applications: apps, payments, claims, support, beneficiaries,
+    series: { customers },
+    policies,
+    applications: toTotals(appsRaw, 'status'),
+    payments: paymentsRaw.map((r) => ({ status: r._id, total: r.total, amount: r.amount })),
+    claims: toTotals(claimsRaw, 'status'),
+    support: toTotals(supportRaw, 'status'),
+    beneficiaries: toTotals(benRaw, 'type'),
     exports: ['csv'],
     note: 'CSV export is available. Figures come from your live application database.'
   });
-});
+}));
 
-router.get('/reports/:kind/export', requirePermission('reports.read'), (req, res) => {
+router.get('/reports/:kind/export', requirePermission('reports.read'), ah(async (req, res) => {
   const kind = req.params.kind;
-  const map = {
-    policies: () => db.prepare('SELECT policy_number, status, coverage_amount, premium_amount, effective_date FROM policies').all(),
-    customers: () => db.prepare("SELECT email, first_name, last_name, created_at FROM users WHERE role='customer'").all(),
-    applications: () => db.prepare('SELECT reference, status, coverage_amount, submitted_at FROM applications').all(),
-    claims: () => db.prepare('SELECT reference, status, date_of_death, created_at FROM claims').all(),
-    support: () => db.prepare('SELECT reference, category, status, created_at FROM support_tickets').all()
+  const config = {
+    policies: ['policies', {}, { policy_number: 1, status: 1, coverage_amount: 1, premium_amount: 1, effective_date: 1 }],
+    customers: ['users', { role: 'customer' }, { email: 1, first_name: 1, last_name: 1, created_at: 1 }],
+    applications: ['applications', {}, { reference: 1, status: 1, coverage_amount: 1, submitted_at: 1 }],
+    claims: ['claims', {}, { reference: 1, status: 1, date_of_death: 1, created_at: 1 }],
+    support: ['support_tickets', {}, { reference: 1, category: 1, status: 1, created_at: 1 }]
   };
-  if (!map[kind]) return res.status(400).json({ error: 'Unknown report.' });
-  const rows = map[kind]();
+  if (!config[kind]) return res.status(400).json({ error: 'Unknown report.' });
+  const [name, filter, projection] = config[kind];
+  const rows = await many(name, filter, { projection });
   const columns = Object.keys(rows[0] || {}).map((k) => ({ label: k, value: k }));
   if (!columns.length) return res.status(400).json({ error: 'No data for that report.' });
   res.setHeader('Content-Type', 'text/csv');
   res.setHeader('Content-Disposition', `attachment; filename="${kind}-report.csv"`);
-  audit(req.user, 'report.exported', kind, 'all', 'CSV export', req.ip);
+  await audit(req.user, 'report.exported', kind, 'all', 'CSV export', req.ip);
   res.send(toCsv(rows, columns));
-});
+}));
 
-router.get('/audit-logs', requirePermission('audit.read'), (req, res) => {
+router.get('/audit-logs', requirePermission('audit.read'), ah(async (req, res) => {
   const { q } = req.query;
-  let rows = db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 300').all();
+  let rows = await many('audit_logs', {}, { sort: { created_at: -1 }, limit: 300 });
   if (q) rows = rows.filter((r) => `${r.actor_name} ${r.action} ${r.entity} ${r.details}`.toLowerCase().includes(String(q).toLowerCase()));
   res.json({ logs: rows });
-});
+}));
 
-router.get('/settings', requirePermission('settings.read'), (req, res) => {
-  const keys = ['company_name', 'company_email', 'company_phone', 'company_address', 'company_hours', 'membership_enabled', 'maintenance_banner'];
+const SETTING_KEYS = ['company_name', 'company_email', 'company_phone', 'company_address', 'company_hours', 'membership_enabled', 'maintenance_banner'];
+
+router.get('/settings', requirePermission('settings.read'), ah(async (req, res) => {
+  const values = await Promise.all(SETTING_KEYS.map((k) => getSetting(k, '')));
+  const settings = Object.fromEntries(SETTING_KEYS.map((k, i) => [k, values[i]]));
+  const status = integrations();
   res.json({
-    settings: Object.fromEntries(keys.map((k) => [k, getSetting(k, '')])),
+    settings,
     integrations: {
-      payments: { status: integrations().payments, provider: 'Stripe', env: 'STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET' },
-      email: { status: integrations().email, provider: 'Resend', env: 'RESEND_API_KEY, EMAIL_FROM' },
-      sms: { status: integrations().sms, provider: 'Twilio', env: 'TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM' },
-      storage: { status: integrations().storage, provider: 'Private object storage', env: 'S3_BUCKET' },
-      esignature: { status: integrations().esignature, provider: 'E-signature provider', env: 'ESIGN_API_KEY' },
-      identity: { status: integrations().identity, provider: 'Identity verification provider', env: 'IDENTITY_API_KEY' },
-      carrier: { status: integrations().carrier, provider: 'Issuing insurer API', env: 'CARRIER_API_KEY' }
+      payments: { status: status.payments, provider: 'Stripe', env: 'STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET' },
+      email: { status: status.email, provider: 'Resend', env: 'RESEND_API_KEY, EMAIL_FROM' },
+      sms: { status: status.sms, provider: 'Twilio', env: 'TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM' },
+      storage: { status: status.storage, provider: 'Private object storage', env: 'S3_BUCKET' },
+      esignature: { status: status.esignature, provider: 'E-signature provider', env: 'ESIGN_API_KEY' },
+      identity: { status: status.identity, provider: 'Identity verification provider', env: 'IDENTITY_API_KEY' },
+      carrier: { status: status.carrier, provider: 'Issuing insurer API', env: 'CARRIER_API_KEY' }
     },
     outbox: readOutbox(10)
   });
-});
+}));
 
-router.patch('/settings', requirePermission('settings.read'), (req, res) => {
+router.patch('/settings', requirePermission('settings.read'), ah(async (req, res) => {
   if (req.user.role !== 'super_admin' && req.user.role !== 'administrator') return res.status(403).json({ error: 'Only administrators can change settings.' });
-  const allowed = ['company_name', 'company_email', 'company_phone', 'company_address', 'company_hours', 'membership_enabled', 'maintenance_banner'];
   for (const [k, v] of Object.entries(req.body || {})) {
-    if (allowed.includes(k)) setSetting(k, v);
+    if (SETTING_KEYS.includes(k)) await setSetting(k, v);
   }
-  audit(req.user, 'settings.updated', 'settings', 'global', Object.keys(req.body || {}).join(', '), req.ip);
+  await audit(req.user, 'settings.updated', 'settings', 'global', Object.keys(req.body || {}).join(', '), req.ip);
   res.json({ ok: true, message: 'Settings saved.' });
-});
+}));
 
-router.get('/notifications', (req, res) => {
-  const rows = db.prepare(`SELECT n.*, u.first_name, u.last_name FROM notifications n JOIN users u ON u.id = n.user_id ORDER BY n.created_at DESC LIMIT 100`).all();
+router.get('/notifications', ah(async (req, res) => {
+  const rowsRaw = await many('notifications', {}, { sort: { created_at: -1 }, limit: 100 });
+  const userMap = await maps('users', rowsRaw.map((n) => n.user_id), { id: 1, first_name: 1, last_name: 1 });
+  const rows = rowsRaw.map((n) => {
+    const u = userMap.get(n.user_id);
+    return { ...n, first_name: u?.first_name || null, last_name: u?.last_name || null };
+  });
   res.json({ notifications: rows });
-});
+}));
 
-router.get('/documents', requirePermission('documents.read'), (req, res) => {
-  const rows = db.prepare(`SELECT d.*, u.first_name, u.last_name, p.policy_number FROM documents d
-    LEFT JOIN users u ON u.id = d.customer_id LEFT JOIN policies p ON p.id = d.policy_id ORDER BY d.uploaded_at DESC`).all();
+router.get('/documents', requirePermission('documents.read'), ah(async (req, res) => {
+  const rowsRaw = await many('documents', {}, { sort: { uploaded_at: -1 } });
+  const [userMap, polMap] = await Promise.all([
+    maps('users', rowsRaw.map((d) => d.customer_id), { id: 1, first_name: 1, last_name: 1 }),
+    maps('policies', rowsRaw.map((d) => d.policy_id), { id: 1, policy_number: 1 })
+  ]);
+  const rows = rowsRaw.map((d) => {
+    const u = userMap.get(d.customer_id);
+    return { ...d, first_name: u?.first_name || null, last_name: u?.last_name || null, policy_number: polMap.get(d.policy_id)?.policy_number || null };
+  });
   res.json({ documents: rows, storage: integrations().storage });
-});
+}));
 
 export default router;

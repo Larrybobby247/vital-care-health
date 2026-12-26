@@ -15,6 +15,12 @@ services:
         value: https://vitalcareh.com
       - key: JWT_SECRET
         generateValue: true
+      # MongoDB Atlas connection string (mongodb+srv://...) and database name.
+      # Data lives in Atlas, not in the Render container, so it survives restarts and deploys.
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB
+        value: vitalcare
       - key: ADMIN_EMAIL
         value: info@vitalcareh.com
       - key: ADMIN_PASSWORD

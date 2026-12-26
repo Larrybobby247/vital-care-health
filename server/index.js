@@ -5,7 +5,7 @@ import cors from 'cors';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { migrate } from './db.js';
+import { connect, migrate } from './db.js';
 import { seed } from './seed.js';
 import authRoutes from './routes/auth.js';
 import publicRoutes from './routes/public.js';
@@ -51,10 +51,7 @@ app.use((req, res, next) => {
   next();
 });
 
-migrate();
-seed();
-
-app.get('/api/health', (req, res) => res.json({ ok: true, service: 'vital-care-health' }));
+app.get('/api/health', (req, res) => res.json({ ok: true, service: 'vital-care-health', database: 'mongodb' }));
 app.use('/api/auth', rateLimit(60_000, 60), authRoutes);
 app.use('/api/public', rateLimit(60_000, 120), publicRoutes);
 app.use('/api/billing', billingRoutes);
@@ -75,4 +72,15 @@ app.use((err, req, res, next) => {
 });
 
 const port = Number(process.env.PORT || 3000);
-app.listen(port, '0.0.0.0', () => console.log(`Vital Care Health listening on http://0.0.0.0:${port}`));
+
+async function start() {
+  await connect();
+  await migrate();
+  await seed();
+  app.listen(port, '0.0.0.0', () => console.log(`Vital Care Health listening on http://0.0.0.0:${port} (MongoDB)`));
+}
+
+start().catch((err) => {
+  console.error('Startup failed:', err?.message || err);
+  process.exit(1);
+});

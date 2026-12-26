@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { db, migrate, setSetting } from './db.js';
+import { add, one, many, upd, coll, count, migrate, setSetting, nowIso } from './db.js';
 import { COMPANY } from './config.js';
 
 const PLANS = [
@@ -167,87 +167,107 @@ const CONTENT = {
 
 const OWNED_KEYS = ['home_hero', 'about', 'privacy_policy', 'terms', 'cookie_policy', 'accessibility', 'disclosures'];
 
-function upsertContent(setting) {
+async function upsertProducts() {
+  for (const p of PLANS) {
+    const doc = {
+      name: p.name, positioning: p.positioning, description: p.description, audience: p.audience,
+      coverage_min: p.coverage, coverage_max: p.coverage, sample_coverage: p.coverage, sample_premium: p.premium,
+      benefits: JSON.stringify(p.benefits), riders: JSON.stringify(RIDERS), eligibility: JSON.stringify(ELIGIBILITY),
+      illustrative: 0, approved_pricing: 1, active: 1, visible: 1, sort_order: p.order
+    };
+    const existing = await one('products', { slug: p.slug });
+    if (existing) await upd('products', { slug: p.slug }, doc);
+    else await add('products', { slug: p.slug, ...doc });
+  }
+}
+
+async function upsertContent(setting) {
   for (const key of OWNED_KEYS) {
     const val = CONTENT[key];
-    const existing = db.prepare('SELECT * FROM content_pages WHERE key = ?').get(key);
+    const existing = await one('content_pages', { key });
     if (!existing) {
-      db.prepare('INSERT INTO content_pages (key, title, body, status) VALUES (?,?,?,?)').run(key, val.title, val.body, 'published');
+      await add('content_pages', { key, title: val.title, body: val.body, status: 'published' });
     } else if (setting || /template starting point|will be published here once confirmed|to be confirmed|placeholder|illustrative/i.test(existing.body || '')) {
-      db.prepare("UPDATE content_pages SET title = ?, body = ?, status = 'published', updated_at = datetime('now') WHERE key = ?").run(val.title, val.body, key);
+      await upd('content_pages', { key }, { title: val.title, body: val.body, status: 'published' });
     }
   }
 }
 
-function upsertUsers() {
+async function upsertUsers() {
   // Staff accounts are created only when an admin password is supplied in the environment.
   const adminEmail = (process.env.ADMIN_EMAIL || COMPANY.email).toLowerCase();
   const adminPassword = process.env.ADMIN_PASSWORD;
-  const existing = db.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').get(adminEmail);
+  const existing = await one('users', { email_lower: adminEmail });
   if (existing || !adminPassword) return;
-  const info = db.prepare(
-    `INSERT INTO users (email, password_hash, role, first_name, last_name, email_verified)
-     VALUES (?,?, 'super_admin', ?, ?, 1)`
-  ).run(adminEmail, bcrypt.hashSync(adminPassword, 10), process.env.ADMIN_FIRST_NAME || 'Site', process.env.ADMIN_LAST_NAME || 'Administrator');
-  db.prepare('INSERT OR IGNORE INTO staff (user_id, title, region) VALUES (?,?,?)').run(info.lastInsertRowid, 'Administrator', 'United States');
+  const user = await add('users', {
+    email: adminEmail, email_lower: adminEmail, password_hash: bcrypt.hashSync(adminPassword, 10),
+    role: 'super_admin', first_name: process.env.ADMIN_FIRST_NAME || 'Site', last_name: process.env.ADMIN_LAST_NAME || 'Administrator',
+    phone: null, status: 'active', email_verified: 1
+  });
+  await add('staff', { user_id: user.id, title: 'Administrator', region: 'United States', active: 1 });
+}
+
+async function defaultSettings() {
+  await setSetting('company_email', COMPANY.email);
+  await setSetting('company_phone', COMPANY.phone);
+  await setSetting('company_name', COMPANY.name);
+  await setSetting('company_address', 'New York, NY, United States');
+  await setSetting('company_hours', 'Monday to Friday, 9:00 AM to 6:00 PM ET');
 }
 
 /** Bring older databases in line with current production content. */
-export function upgradeExisting() {
-  for (const p of PLANS) {
-    const row = db.prepare('SELECT id FROM products WHERE slug = ?').get(p.slug);
-    if (row) {
-      db.prepare(`UPDATE products SET name = ?, positioning = ?, description = ?, audience = ?, coverage_min = ?, coverage_max = ?, sample_coverage = ?, sample_premium = ?, benefits = ?, riders = ?, eligibility = ?, illustrative = 0, approved_pricing = 1, active = 1, visible = 1, sort_order = ? WHERE id = ?`)
-        .run(p.name, p.positioning, p.description, p.audience, p.coverage, p.coverage, p.coverage, p.premium, JSON.stringify(p.benefits), JSON.stringify(RIDERS), JSON.stringify(ELIGIBILITY), p.order, row.id);
-    }
-  }
-  upsertContent(false);
-  setSetting('company_email', COMPANY.email);
-  setSetting('company_phone', COMPANY.phone);
-  setSetting('company_name', COMPANY.name);
-  setSetting('company_address', 'New York, NY, United States');
-  setSetting('company_hours', 'Monday to Friday, 9:00 AM to 6:00 PM ET');
+export async function upgradeExisting() {
+  await upsertProducts();
+  await upsertContent(false);
+  await defaultSettings();
 }
 
-export function seed({ force = false } = {}) {
-  migrate();
+export async function seed({ force = false } = {}) {
+  await migrate();
   if (force) {
-    for (const t of ['sessions','audit_logs','webhook_events','consent_records','notifications','ticket_messages','support_tickets','claim_documents','claims','documents','billing_schedules','payment_methods','payments','subscriptions','beneficiary_requests','beneficiaries','insured_persons','policies','applications','quotes','agents','staff','customer_profiles','users','role_permissions','permissions','roles','products','content_pages','blog_posts','faqs','settings']) {
-      db.exec(`DELETE FROM ${t}`);
+    for (const t of ['sessions', 'audit_logs', 'webhook_events', 'consent_records', 'notifications', 'ticket_messages', 'support_tickets', 'claim_documents', 'claims', 'documents', 'billing_schedules', 'payment_methods', 'payments', 'subscriptions', 'beneficiary_requests', 'beneficiaries', 'insured_persons', 'policies', 'applications', 'quotes', 'agents', 'staff', 'customer_profiles', 'users', 'products', 'content_pages', 'blog_posts', 'faqs', 'settings']) {
+      await coll(t).deleteMany({});
     }
   }
-  if (db.prepare('SELECT COUNT(*) c FROM products').get().c > 0) {
-    upgradeExisting();
+  if ((await count('products')) > 0) {
+    await upgradeExisting();
+    await upsertUsers();
     return false;
   }
 
-  for (const p of PLANS) {
-    db.prepare(
-      `INSERT INTO products (slug, name, positioning, description, audience, coverage_min, coverage_max, sample_coverage, sample_premium, benefits, riders, eligibility, active, visible, illustrative, approved_pricing, sort_order)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,1,0,1,?)`
-    ).run(p.slug, p.name, p.positioning, p.description, p.audience, p.coverage, p.coverage, p.coverage, p.premium,
-      JSON.stringify(p.benefits), JSON.stringify(RIDERS), JSON.stringify(ELIGIBILITY), p.order);
-  }
+  await upsertProducts();
 
-  FAQS.forEach(([q, a], i) => db.prepare('INSERT INTO faqs (question, answer, category, sort_order, published) VALUES (?,?,?,?,1)').run(q, a, i < 8 ? 'General' : 'Policies and Claims', i));
-  POSTS.forEach((p, i) => db.prepare(
-    `INSERT INTO blog_posts (slug, title, excerpt, body, category, author, image, read_minutes, status, published_at)
-     VALUES (?,?,?,?,?,?,?,?, 'published', ?)`
-  ).run(p.slug, p.title, p.excerpt, p.body, p.category, 'Vital Care Health Editorial Team', `https://images.unsplash.com/photo-${['1511895426328-dc8714191300','1609220136736-443140cffec6','1543269865-cbf427effbad','1554224155-6726b3ff858f','1476703993599-0035a21b17a9','1516627145497-ae6968895b74'][i]}?auto=format&fit=crop&w=900&q=80`, 4 + i, new Date(2026, 6 + i, 10).toISOString()));
-  upsertContent(true);
-  setSetting('company_email', COMPANY.email);
-  setSetting('company_phone', COMPANY.phone);
-  setSetting('company_address', 'New York, NY, United States');
-  setSetting('company_hours', 'Monday to Friday, 9:00 AM to 6:00 PM ET');
-  setSetting('company_name', COMPANY.name);
-  setSetting('membership_enabled', 'false');
-  setSetting('maintenance_banner', '');
-  upsertUsers();
+  if ((await count('faqs')) === 0) {
+    for (let i = 0; i < FAQS.length; i += 1) {
+      const [q, a] = FAQS[i];
+      await add('faqs', { question: q, answer: a, category: i < 8 ? 'General' : 'Policies and Claims', sort_order: i, published: 1 });
+    }
+  }
+  if ((await count('blog_posts')) === 0) {
+    const images = ['1511895426328-dc8714191300', '1609220136736-443140cffec6', '1543269865-cbf427effbad', '1554224155-6726b3ff858f', '1476703993599-0035a21b17a9', '1516627145497-ae6968895b74'];
+    for (let i = 0; i < POSTS.length; i += 1) {
+      const p = POSTS[i];
+      await add('blog_posts', {
+        slug: p.slug, title: p.title, excerpt: p.excerpt, body: p.body, category: p.category,
+        author: 'Vital Care Health Editorial Team',
+        image: `https://images.unsplash.com/photo-${images[i]}?auto=format&fit=crop&w=900&q=80`,
+        read_minutes: 4 + i, status: 'published', published_at: new Date(2026, 6 + i, 10).toISOString()
+      });
+    }
+  }
+  await upsertContent(true);
+  await defaultSettings();
+  await setSetting('membership_enabled', 'false');
+  await setSetting('maintenance_banner', '');
+  await upsertUsers();
   return true;
 }
 
 if (process.argv[1] && process.argv[1].endsWith('seed.js')) {
+  const { connect } = await import('./db.js');
+  await connect();
   const force = process.argv.includes('--force');
-  const done = seed({ force });
+  const done = await seed({ force });
   console.log(done ? 'Production data seeded.' : 'Database already has data. Content and pricing were refreshed.');
+  process.exit(0);
 }

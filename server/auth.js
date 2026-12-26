@@ -1,5 +1,5 @@
 import jwt from 'jsonwebtoken';
-import { db, hasActivePlan } from './db.js';
+import { one, upd, hasActivePlan, nowIso } from './db.js';
 
 const SECRET = process.env.JWT_SECRET || 'dev-only-secret-change-me';
 export const COOKIE = 'vc_session';
@@ -72,27 +72,32 @@ export function clearSessionCookie(res) {
   res.clearCookie(COOKIE);
 }
 
-export function currentUser(req) {
+export async function currentUser(req) {
   const token = req.cookies?.[COOKIE] || (req.headers.authorization || '').replace('Bearer ', '');
   if (!token) return null;
   try {
     const payload = jwt.verify(token, SECRET);
-    const session = db.prepare('SELECT * FROM sessions WHERE id = ? AND revoked = 0').get(payload.sid);
+    const session = await one('sessions', { id: payload.sid, revoked: 0 });
     if (!session) return null;
-    const user = db.prepare('SELECT * FROM users WHERE id = ? AND deleted_at IS NULL').get(payload.sub);
+    const user = await one('users', { id: payload.sub, deleted_at: null });
     if (!user || user.status !== 'active') return null;
-    db.prepare("UPDATE sessions SET last_seen = datetime('now') WHERE id = ?").run(payload.sid);
+    await upd('sessions', { id: payload.sid }, { last_seen: nowIso() });
+    user._sessionId = payload.sid;
     return user;
   } catch {
     return null;
   }
 }
 
-export function requireAuth(req, res, next) {
-  const user = currentUser(req);
-  if (!user) return res.status(401).json({ error: 'You need to sign in to continue.' });
-  req.user = user;
-  next();
+export async function requireAuth(req, res, next) {
+  try {
+    const user = await currentUser(req);
+    if (!user) return res.status(401).json({ error: 'You need to sign in to continue.' });
+    req.user = user;
+    next();
+  } catch (err) {
+    next(err);
+  }
 }
 
 export function requireCustomer(req, res, next) {
@@ -112,13 +117,13 @@ export function requirePermission(permission) {
   };
 }
 
-export function publicUser(u) {
+export async function publicUser(u) {
   if (!u) return null;
   return {
     id: u.id, email: u.email, role: u.role, roleLabel: ROLE_LABELS[u.role] || u.role,
     firstName: u.first_name, lastName: u.last_name, phone: u.phone,
     emailVerified: !!u.email_verified,
-    hasActivePlan: u.role === 'customer' ? hasActivePlan(u.id) : true,
+    hasActivePlan: u.role === 'customer' ? await hasActivePlan(u.id) : true,
     permissions: permissionsFor(u.role)
   };
 }

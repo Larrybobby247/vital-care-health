@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { db, audit, notify, getSetting, REF } from '../db.js';
+import { one, many, add, audit, getSetting, REF, ah } from '../db.js';
 import { sendEmail } from '../mailer.js';
 import { COMPANY, integrations } from '../config.js';
 
@@ -19,83 +19,92 @@ function mapProduct(p) {
   };
 }
 
-router.get('/products', (req, res) => {
-  const rows = db.prepare('SELECT * FROM products WHERE visible = 1 ORDER BY sort_order').all();
+router.get('/products', ah(async (req, res) => {
+  const rows = await many('products', { visible: 1 }, { sort: { sort_order: 1 } });
   res.json({ products: rows.map(mapProduct) });
-});
+}));
 
-router.get('/products/:slug', (req, res) => {
-  const row = db.prepare('SELECT * FROM products WHERE slug = ? AND visible = 1').get(req.params.slug);
+router.get('/products/:slug', ah(async (req, res) => {
+  const row = await one('products', { slug: req.params.slug, visible: 1 });
   if (!row) return res.status(404).json({ error: 'Plan not found.' });
   res.json({ product: mapProduct(row), riders: parse(row.riders) });
-});
+}));
 
-router.get('/faqs', (req, res) => {
+router.get('/faqs', ah(async (req, res) => {
   const q = (req.query.q || '').toString().toLowerCase();
-  let rows = db.prepare('SELECT * FROM faqs WHERE published = 1 ORDER BY sort_order').all();
+  let rows = await many('faqs', { published: 1 }, { sort: { sort_order: 1 } });
   if (q) rows = rows.filter((f) => `${f.question} ${f.answer} ${f.category}`.toLowerCase().includes(q));
   res.json({ faqs: rows });
-});
+}));
 
-router.get('/posts', (req, res) => {
+router.get('/posts', ah(async (req, res) => {
   const { q, category, featured } = req.query;
-  let rows = db.prepare("SELECT id, slug, title, excerpt, category, author, image, read_minutes, published_at FROM blog_posts WHERE status = 'published' ORDER BY published_at DESC").all();
+  let rows = await many('blog_posts', { status: 'published' }, {
+    sort: { published_at: -1 },
+    projection: { id: 1, slug: 1, title: 1, excerpt: 1, category: 1, author: 1, image: 1, read_minutes: 1, published_at: 1 }
+  });
   if (q) rows = rows.filter((p) => `${p.title} ${p.excerpt} ${p.category}`.toLowerCase().includes(String(q).toLowerCase()));
   if (category && category !== 'All') rows = rows.filter((p) => p.category === category);
   if (featured) rows = rows.slice(0, Number(featured) || 3);
-  const categories = [...new Set(db.prepare("SELECT category FROM blog_posts WHERE status = 'published'").all().map((r) => r.category))];
+  const all = await many('blog_posts', { status: 'published' }, { projection: { category: 1 } });
+  const categories = [...new Set(all.map((r) => r.category))];
   res.json({ posts: rows, categories });
-});
+}));
 
-router.get('/posts/:slug', (req, res) => {
-  const post = db.prepare("SELECT * FROM blog_posts WHERE slug = ? AND status = 'published'").get(req.params.slug);
+router.get('/posts/:slug', ah(async (req, res) => {
+  const post = await one('blog_posts', { slug: req.params.slug, status: 'published' });
   if (!post) return res.status(404).json({ error: 'Article not found.' });
-  const related = db.prepare("SELECT id, slug, title, excerpt, category, published_at, image FROM blog_posts WHERE status = 'published' AND slug != ? ORDER BY published_at DESC LIMIT 3").all(req.params.slug);
+  const related = await many('blog_posts', { status: 'published', slug: { $ne: req.params.slug } }, {
+    sort: { published_at: -1 }, limit: 3,
+    projection: { id: 1, slug: 1, title: 1, excerpt: 1, category: 1, published_at: 1, image: 1 }
+  });
   res.json({ post, related });
-});
+}));
 
-router.get('/content/:key', (req, res) => {
-  const row = db.prepare("SELECT * FROM content_pages WHERE key = ? AND status = 'published'").get(req.params.key);
+router.get('/content/:key', ah(async (req, res) => {
+  const row = await one('content_pages', { key: req.params.key, status: 'published' });
   if (!row) return res.status(404).json({ error: 'Content not found.' });
   const body = parse(row.body, {});
   res.json({ page: { key: row.key, title: row.title, ...body } });
-});
+}));
 
-router.get('/company', (req, res) => {
+router.get('/company', ah(async (req, res) => {
+  const [name, email, phone, address, hours, membership] = await Promise.all([
+    getSetting('company_name', COMPANY.name),
+    getSetting('company_email', COMPANY.email),
+    getSetting('company_phone', COMPANY.phone),
+    getSetting('company_address', ''),
+    getSetting('company_hours', 'Monday to Friday, 9:00 AM to 6:00 PM ET'),
+    getSetting('membership_enabled', 'false')
+  ]);
   res.json({
-    name: getSetting('company_name', COMPANY.name),
-    email: getSetting('company_email', COMPANY.email),
-    phone: getSetting('company_phone', COMPANY.phone),
-    address: getSetting('company_address', ''),
-    hours: getSetting('company_hours', 'Monday to Friday, 9:00 AM to 6:00 PM ET'),
+    name, email, phone, address, hours,
     domain: COMPANY.domain,
-    membershipEnabled: getSetting('membership_enabled', 'false') === 'true',
+    membershipEnabled: membership === 'true',
     integrations: integrations()
   });
-});
+}));
 
 const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-router.post('/quotes', (req, res) => {
+router.post('/quotes', ah(async (req, res) => {
   const b = req.body || {};
   if (!b.firstName?.trim() || !b.lastName?.trim()) return res.status(400).json({ error: 'Enter your first and last name.' });
   if (!emailRe.test(b.email || '')) return res.status(400).json({ error: 'Enter a valid email address.' });
   if (!b.phone?.trim()) return res.status(400).json({ error: 'Enter a phone number.' });
   if (!b.consent) return res.status(400).json({ error: 'Please confirm that your details are correct.' });
   const reference = REF('VCH-QUO');
-  const info = db.prepare(
-    `INSERT INTO quotes (reference, first_name, last_name, email, phone, date_of_birth, address, city, state, zip,
-      product_id, desired_coverage, payment_frequency, has_dependents, beneficiary_name, beneficiary_relationship,
-      tobacco, health_notes, occupation, status)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-  ).run(reference, b.firstName.trim(), b.lastName.trim(), b.email, b.phone, b.dateOfBirth || null,
-    b.address || null, b.city || null, b.state || null, b.zip || null,
-    b.productId || null, Number(b.desiredCoverage) || null, b.paymentFrequency || 'monthly',
-    b.hasDependents || null, b.beneficiaryName || null, b.beneficiaryRelationship || null,
-    b.tobacco || null, b.healthNotes || null, b.occupation || null, 'received');
+  const quote = await add('quotes', {
+    reference, first_name: b.firstName.trim(), last_name: b.lastName.trim(), email: b.email, phone: b.phone,
+    date_of_birth: b.dateOfBirth || null, address: b.address || null, city: b.city || null, state: b.state || null, zip: b.zip || null,
+    product_id: b.productId || null, desired_coverage: Number(b.desiredCoverage) || null, payment_frequency: b.paymentFrequency || 'monthly',
+    has_dependents: b.hasDependents || null, beneficiary_name: b.beneficiaryName || null, beneficiary_relationship: b.beneficiaryRelationship || null,
+    tobacco: b.tobacco || null, health_notes: b.healthNotes || null, occupation: b.occupation || null, status: 'received'
+  });
 
+  const companyEmail = await getSetting('company_email', COMPANY.email);
   sendEmail({
-    to: getSetting('company_email', COMPANY.email),
+    to: companyEmail,
     subject: `New quote request ${reference}`,
     body: `${b.firstName} ${b.lastName} requested information about ${b.productName || 'coverage'} (${b.desiredCoverage || 'not specified'}). Email: ${b.email}. Phone: ${b.phone}.`
   });
@@ -104,12 +113,15 @@ router.post('/quotes', (req, res) => {
     subject: 'We received your Vital Care Health request',
     body: `Hello ${b.firstName}, thank you for your request (${reference}). A member of our team will contact you about the next steps.`
   });
-  audit(null, 'quote.created', 'quote', info.lastInsertRowid, `${reference} from ${b.email}`, req.ip);
+  await audit(null, 'quote.created', 'quote', quote.id, `${reference} from ${b.email}`, req.ip);
 
-  const product = b.productId ? db.prepare('SELECT * FROM products WHERE id = ?').get(b.productId) : null;
+  const product = b.productId ? await one('products', { id: Number(b.productId) }) : null;
+  const [contactEmail, contactPhone] = await Promise.all([
+    getSetting('company_email', ''), getSetting('company_phone', '')
+  ]);
   res.status(201).json({
     reference,
-    quote: { id: Number(info.lastInsertRowid), ...b, reference, status: 'received' },
+    quote: { id: quote.id, ...b, reference, status: 'received' },
     indicativePricing: product ? {
       plan: product.name,
       monthlyPremium: product.sample_premium,
@@ -124,25 +136,28 @@ router.post('/quotes', (req, res) => {
       'You complete an application if you wish to continue.',
       'The insurer completes underwriting and makes the decision.'
     ],
-    contact: { email: getSetting('company_email', ''), phone: getSetting('company_phone', '') }
+    contact: { email: contactEmail, phone: contactPhone }
   });
-});
+}));
 
-router.post('/contact', (req, res) => {
+router.post('/contact', ah(async (req, res) => {
   const b = req.body || {};
   if (!b.fullName?.trim()) return res.status(400).json({ error: 'Enter your full name.' });
   if (!emailRe.test(b.email || '')) return res.status(400).json({ error: 'Enter a valid email address.' });
   if (!b.message?.trim() || b.message.trim().length < 10) return res.status(400).json({ error: 'Write a message of at least 10 characters.' });
   const reference = REF('VCH-MSG');
-  const info = db.prepare('INSERT INTO quotes (reference, first_name, last_name, email, phone, status) VALUES (?,?,?,?,?,?)')
-    .run(reference, b.fullName.split(' ')[0], b.fullName.split(' ').slice(1).join(' ') || '', b.email, b.phone || null, 'contact_message');
+  const quote = await add('quotes', {
+    reference, first_name: b.fullName.split(' ')[0], last_name: b.fullName.split(' ').slice(1).join(' ') || '',
+    email: b.email, phone: b.phone || null, status: 'contact_message'
+  });
+  const companyEmail = await getSetting('company_email', COMPANY.email);
   sendEmail({
-    to: getSetting('company_email', COMPANY.email),
+    to: companyEmail,
     subject: `Contact message: ${b.category || 'General'} (${reference})`,
     body: `${b.fullName} <${b.email}> wrote: ${b.message}`
   });
-  audit(null, 'contact.message', 'contact', info.lastInsertRowid, `${b.category || 'General'} / ${reference}`, req.ip);
+  await audit(null, 'contact.message', 'contact', quote.id, `${b.category || 'General'} / ${reference}`, req.ip);
   res.status(201).json({ ok: true, reference, message: 'Thank you. Your message is recorded and our team will reply.' });
-});
+}));
 
 export default router;

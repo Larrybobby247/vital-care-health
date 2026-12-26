@@ -2,7 +2,7 @@
 
 One connected application: a public marketing site, a customer portal at `/portal`, an admin
 workspace at `/admin`, and an agent workspace at `/agent`. All four use one Express API and one
-SQLite database.
+MongoDB database hosted on MongoDB Atlas.
 
 **Domain:** https://vitalcareh.com · **Email:** info@vitalcareh.com · **Phone:** +1 (640) 279-5573
 
@@ -12,7 +12,7 @@ SQLite database.
 | --- | --- |
 | Frontend | React 18 + Vite + React Router + Tailwind CSS v4 + Lucide icons + Recharts |
 | Backend | Node.js + Express (REST, cookies, JWT sessions) |
-| Database | SQLite through `better-sqlite3` |
+| Database | MongoDB Atlas through the official `mongodb` driver |
 | Hosting | Render (`render.yaml` blueprint) |
 | Auth | HTTP-only session cookie, JWT, bcrypt password hashing, email verification codes |
 | Email | Resend API (6-digit verification codes, password reset links, receipts) |
@@ -34,14 +34,17 @@ SQLite database.
 
 ```bash
 npm install
-cp .env.example .env      # fill in Resend and Stripe keys for full functionality
-npm run seed -- --force   # create tables and seed plans, content and admin (if ADMIN_PASSWORD is set)
+cp .env.example .env      # set MONGODB_URI, then Resend and Stripe keys for full functionality
+npm run seed -- --force   # create indexes and seed plans, content and admin (if ADMIN_PASSWORD is set)
 npm run build             # build the frontend into dist/
 npm start                 # http://localhost:3000
 ```
 
-Without `RESEND_API_KEY`, verification codes and reset links are written to `data/outbox.log` and
-shown on the screen in development only. Without `STRIPE_SECRET_KEY`, checkout shows a clear error.
+You need a MongoDB connection string in `MONGODB_URI` (MongoDB Atlas has a free plan). The server
+connects on start, creates the needed indexes and seeds plans, content and settings if the
+database is empty. Without `RESEND_API_KEY`, verification codes and reset links are written to
+`data/outbox.log` and shown on the screen in development only. Without `STRIPE_SECRET_KEY`,
+checkout shows a clear error.
 
 ## Environment variables (Render)
 
@@ -53,6 +56,8 @@ ones.
 | `NODE_ENV` | yes | `production` |
 | `APP_URL` | yes | `https://vitalcareh.com` (used in emails and Stripe redirect links) |
 | `JWT_SECRET` | yes | Signs session tokens. Render can generate it. |
+| `MONGODB_URI` | yes | MongoDB Atlas connection string (`mongodb+srv://...`). All user and business data is stored here. |
+| `MONGODB_DB` | no | Database name. Defaults to `vitalcare`. |
 | `ADMIN_EMAIL` | yes | First admin login. Default `info@vitalcareh.com`. |
 | `ADMIN_PASSWORD` | yes | Password for the first admin account. At least 10 characters. |
 | `RESEND_API_KEY` | yes | Resend API key for verification codes, reset links and receipts. |
@@ -64,6 +69,17 @@ ones.
 
 Optional, only if those services are added later: `TWILIO_*`, `S3_*`, `ESIGN_*`, `IDENTITY_*`,
 `CARRIER_*`.
+
+### MongoDB Atlas setup
+
+1. Create a free cluster at https://cloud.mongodb.com.
+2. In **Database Access**, create a database user with a strong password.
+3. In **Network Access**, allow access from anywhere (`0.0.0.0/0`) so Render can reach the cluster.
+4. In **Database > Connect > Drivers**, copy the connection string and replace `<password>`.
+5. Set `MONGODB_URI` in Render (and locally in `.env`). `MONGODB_DB` defaults to `vitalcare`.
+6. Restart the service. The app creates indexes and seeds plans, content and settings on start.
+
+Data now lives in Atlas, outside the Render container, so it survives restarts and deploys.
 
 ### Resend setup
 
@@ -96,7 +112,7 @@ Optional, only if those services are added later: `TWILIO_*`, `S3_*`, `ESIGN_*`,
 
 - Passwords hashed with bcrypt; sessions stored server-side and revocable.
 - Every private API route is permission-checked on the server.
-- Parameterised SQL everywhere.
+- All queries use the official MongoDB driver with typed filters. User input is never evaluated as code.
 - Rate limiting on auth and public endpoints, security headers, JSON body limit.
 - Verification codes are stored hashed, expire after 15 minutes and lock after 6 wrong attempts.
 - Stripe webhook signatures are verified against the raw request body. Policy and payment status
@@ -110,7 +126,7 @@ Optional, only if those services are added later: `TWILIO_*`, `S3_*`, `ESIGN_*`,
 server/
   index.js        app setup, headers, rate limits, static dist, webhook mount
   config.js       company details and integration status
-  db.js           schema, migrations, audit/notify helpers
+  db.js           MongoDB connection, indexes, audit/notify helpers
   seed.js         plans, content and admin bootstrap
   auth.js         sessions, JWT, role permissions
   mailer.js       Resend email delivery (outbox fallback in local development)
@@ -131,7 +147,7 @@ client/src/
 1. Push this repository to GitHub.
 2. Create a Blueprint from `render.yaml` or keep the existing service. Build command:
    `npm ci --include=dev && npm run build`; start command: `npm start`; health check: `/api/health`.
-3. Add the secret env vars listed above in the Render dashboard.
+3. Add the secret env vars listed above in the Render dashboard, including `MONGODB_URI`.
 4. Point `vitalcareh.com` at the Render service and wait for the TLS certificate.
 5. Add the Stripe webhook endpoint and verify the sending domain in Resend.
 6. Sign in at `/login` with `ADMIN_EMAIL` / `ADMIN_PASSWORD`, then create the customer account flow
